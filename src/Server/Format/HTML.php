@@ -75,8 +75,14 @@ class HTML extends AbstractFormat implements FormatInterface
 	protected function flattenArray( array $array ): string
 	{
 		$list	= [];
-		foreach( $array as $item )
-			$list[]	= is_array( $item ) ? $this->flattenArray( $item ) : $item;
+		foreach( $array as $item ){
+			if( is_array( $item ) )
+				$list[]	= $this->flattenArray( $item );
+			else if( is_scalar( $item ) || NULL === $item || $item instanceof \Stringable )
+				$list[]	= (string) $item;
+			else
+				throw new RuntimeException( 'Content could not be transformed to string' );
+		}
 		return join( $list );
 	}
 }

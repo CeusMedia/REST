@@ -61,11 +61,12 @@ class Auth extends AbstractAccessCheck
 	 *	Accepts "Authorization: Bearer <token>" (also the former "<name>=<token>" and Basic auth password).
 	 *	@param		HttpRequest		$request
 	 *	@return		string			Empty if granted, otherwise reason
+	 *	@phpstan-impure
 	 */
 	public function perform( HttpRequest $request ): string
 	{
 		Log::debug( 'AccessCheck: Auth: perform' );
-		/** @var array<int,string> $tokens */
+		/** @var list<non-empty-string> $tokens */
 		$tokens	= array_values( array_filter( (array) $this->options['tokens'], static fn( $token ): bool => is_string( $token ) && '' !== $token ) );
 		if( [] === $tokens ){
 			Log::error( 'AccessCheck: Auth: no tokens configured, access denied' );

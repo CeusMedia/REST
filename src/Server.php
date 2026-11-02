@@ -109,7 +109,10 @@ class Server
 	/** Error levels which end the script, handled on shutdown */
 	protected const array FATAL_ERROR_LEVELS		= [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR];
 
-	/** Request variables read via getenv() (also by CeusMedia/Common), but given in $_SERVER only by some SAPIs, e.g. php -S */
+	/**
+	 *	Request variables read via getenv() (also by CeusMedia/Common), but given in $_SERVER only by some SAPIs, e.g. php -S
+	 *	@var	list<string>
+	 */
 	protected const array ENVIRONMENT_KEYS	= ['HTTP_HOST', 'HTTP_REFERER', 'REMOTE_ADDR', 'REQUEST_METHOD', 'REQUEST_SCHEME', 'REQUEST_URI', 'SCRIPT_NAME'];
 
 	/** @var FormatInterface[] array  */
@@ -155,9 +158,9 @@ class Server
 		$this->errorFormatter	= new ErrorFormatter();
 		$this->options	= new Dictionary( $this->mergeOptions( $this->defaultOptions, $options ) );
 //		Log::debug( '> Options: ', $this->options->getAll() );
-		Log::debug( '> Context Class: '.$this->options->get( 'classContext' ) );
 		/** @var string $contextClassName */
 		$contextClassName	= $this->options->get( 'classContext' );
+		Log::debug( '> Context Class: '.$contextClassName );
 		/** @var Context|FrameworkEnvironment $context */
 		$context			= ObjectFactory::createObject( $contextClassName );
 		$this->context		= $context;
@@ -308,14 +311,12 @@ class Server
 		Log::debug( 'REST Server: handleRequest: path => '.$path );
 
 		if( str_contains( $path, '#' ) ){
-			/** @var int $position */
-			$position	= strpos( $path, '#' );
+			$position	= (int) strpos( $path, '#' );
 			$fragment	= substr( $path, $position + 1 );			//  @todo fragment is unused atm, just cut off
 			$path		= substr( $path, 0, $position );
 		}
 		if( str_contains( $path, '?' ) ){
-			/** @var int $position */
-			$position	= strpos( $path, '?' );
+			$position	= (int) strpos( $path, '?' );
 			$parameters	= substr( $path, $position + 1 );			//  @todo $parameters is unused atm, just cut off
 			$path		= substr( $path, 0, $position );
 		}
@@ -382,7 +383,7 @@ class Server
 	 *	Registers an access check by class and method, which returns an empty string if granted.
 	 *	@param		string		$className
 	 *	@param		string		$method
-	 *	@param		array		$options
+	 *	@param		array<string,mixed>		$options
 	 *	@return		self
 	 *	@deprecated	use addAccessCheck() with an AccessCheckInterface instead
 	 */

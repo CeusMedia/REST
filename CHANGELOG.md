@@ -1,7 +1,14 @@
 
 # Changelog of CeusMedia/REST
 
-## Unreleased (0.5.x)
+## 0.5
+
+- System
+  - Require PHP 8.3 (dropped support for PHP < 8.3).
+  - Upgrade to CeusMedia::Common 1.1.x.
+  - Upgrade to CeusMedia::Router 0.6.x.
+  - Upgrade to CeusMedia::Cache 0.7.x (development only).
+  - Upgrade to PHPStan 2.x and PHPUnit 10.
 
 - Security
   - Errors never show details (message, file, line) to clients; they are logged. Option `exposeErrors` for development.
@@ -31,9 +38,11 @@
   - Accept header: wildcards (`*/*`, `type/*`), qualities incl. `q=0` and parameters are respected; own parser, since the one of CeusMedia/Common drops types of the same length and quality. Without Accept header every format is acceptable.
   - No acceptable format: `406 Not Acceptable` instead of 500, negotiated before the controller is called. Forced MIME type of a disabled format: 500.
   - Runs on SAPIs without request variables in the environment, e.g. the built-in web server (`php -S`): missing ones are taken from `$_SERVER`.
+  - Format HTML: objects not convertible to string in nested arrays cause a clean error response instead of a PHP error.
 
 - Quality
-  - Tests for access checks and error handling.
+  - Tests for access checks, error handling and format negotiation.
+  - Reach PHPStan level max + strict rules with PHPStan 2.
   - Require psr/simple-cache directly.
   - Demo server uses the new access checks (Origin, RateLimit, FailureLimit, RouteAccess with a demo authenticator), hashed passwords and roles; JSON files are protected by `.htaccess`.
 

@@ -51,5 +51,11 @@ abstract class AbstractAccessCheck
 		$this->options	= $options;
 	}
 
+	/**
+	 *	Checks access. Impure: may read request state like $_SERVER, not only the given request.
+	 *	@param		HttpRequest		$request
+	 *	@return		string			Empty if granted, otherwise reason
+	 *	@phpstan-impure
+	 */
 	abstract public function perform( HttpRequest $request ): string;
 }

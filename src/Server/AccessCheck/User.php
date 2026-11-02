@@ -60,34 +60,39 @@ class User extends AbstractAccessCheck
 	 *	Plain text passwords still work but are deprecated.
 	 *	@param		HttpRequest		$request
 	 *	@return		string			Empty if granted, otherwise reason (always the same for the client)
+	 *	@phpstan-impure
 	 */
 	public function perform( HttpRequest $request ): string
 	{
 		Log::debug( 'AccessCheck: User: perform' );
-		$filePath	= (string) $this->options['filePath'];
+		$filePath	= $this->options['filePath'] ?? '';
+		$filePath	= is_string( $filePath ) ? $filePath : '';
 		if( !file_exists( $filePath ) ){
 			Log::error( 'AccessCheck: User: users file missing: '.$filePath );
 			return 'Access denied';
 		}
 		$data	= (array) JsonReader::load( $filePath, TRUE );
+		/** @var array<string,array{password: string, enabled: bool}> $users */
 		$users	= [];
 		foreach( $data as $key => $value ){
-			if( isset( $value['disabled'] ) ){
-				unset( $value['disabled'] );
-				$value['enabled']	= FALSE;
-			}
-			$users[$key]	= (object) array_merge( [
-				'password'	=> '',
-				'enabled'	=> TRUE,
-			], $value );
+			if( !is_array( $value ) )
+				continue;
+			$password	= $value['password'] ?? '';
+			$users[(string) $key]	= [
+				'password'	=> is_scalar( $password ) ? (string) $password : '',
+				//  key "disabled" (any value) disables, like before
+				'enabled'	=> !isset( $value['disabled'] ) && (bool) ( $value['enabled'] ?? TRUE ),
+			];
 		}
-		$givenUsername	= trim( (string) ( $_SERVER['PHP_AUTH_USER'] ?? '' ) );
-		$givenPassword	= (string) ( $_SERVER['PHP_AUTH_PW'] ?? '' );
+		$givenUsername	= $_SERVER['PHP_AUTH_USER'] ?? '';
+		$givenUsername	= is_string( $givenUsername ) ? trim( $givenUsername ) : '';
+		$givenPassword	= $_SERVER['PHP_AUTH_PW'] ?? '';
+		$givenPassword	= is_string( $givenPassword ) ? $givenPassword : '';
 		if( '' === $givenUsername || '' === $givenPassword )
 			return 'Access denied';
 
 		$user		= $users[$givenUsername] ?? NULL;
-		$stored		= NULL !== $user ? (string) $user->password : '';
+		$stored		= NULL !== $user ? $user['password'] : '';
 		$isHash		= NULL !== password_get_info( $stored )['algo'];
 		//  verify also for unknown users, so the response time reveals nothing
 		$valid		= $isHash
@@ -95,7 +100,7 @@ class User extends AbstractAccessCheck
 			: ( '' !== $stored && hash_equals( $stored, $givenPassword ) );
 		if( NULL !== $user && !$isHash && '' !== $stored )
 			Log::warn( 'AccessCheck: User: plain text password for "'.$givenUsername.'" is deprecated, use password_hash()' );
-		if( NULL === $user || !$user->enabled || !$valid ){
+		if( NULL === $user || !$user['enabled'] || !$valid ){
 			Log::debug( '> Access denied for user: '.$givenUsername );
 			return 'Access denied';
 		}
