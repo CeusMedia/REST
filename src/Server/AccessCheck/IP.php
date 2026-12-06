@@ -66,7 +66,11 @@ class IP extends AbstractAccessCheck
 	public function perform( HttpRequest $request ): string
 	{
 		Log::debug( 'AccessCheck: IP: perform' );
-		$ip			= '' !== $request->getIp() ? $request->getIp() : (string) ( $_SERVER['REMOTE_ADDR'] ?? '' );
+		$ip			= $request->getIp();
+		if( '' === $ip ){
+			$remoteAddress	= $_SERVER['REMOTE_ADDR'] ?? '';
+			$ip				= is_string( $remoteAddress ) ? $remoteAddress : '';
+		}
 		/** @var array<int,string> $whitelist */
 		$whitelist	= (array) $this->options['whitelist'];
 		/** @var array<int,string> $blacklist */

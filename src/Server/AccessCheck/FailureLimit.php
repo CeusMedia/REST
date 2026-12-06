@@ -69,7 +69,7 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 	 *	@param	array<string,array<int|string,int>>		$limits				Group => [failures, period in seconds] or ['limit' => …, 'period' => …]
 	 *	@param	array<int,int>							$failureStatuses	Response statuses counted as failure
 	 *	@param	string									$metaKey			Route meta key of the group
-	 *	@param	callable|NULL							$clock				Returns the current Unix time (tests)
+	 *	@param	(callable(): int)|NULL					$clock				Returns the current Unix time (tests)
 	 */
 	public function __construct(
 		protected CacheInterface $cache,

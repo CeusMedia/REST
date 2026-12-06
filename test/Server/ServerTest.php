@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use CeusMedia\Common\Net\HTTP\Header\Field as HeaderField;
 use CeusMedia\REST\Server;
 use CeusMedia\Router\Registry\Source\Memory as MemorySource;
 use CeusMedia\Router\Route;
@@ -27,7 +28,6 @@ class ServerTest extends TestCase
 	{
 		$_SERVER	= $this->server;
 		ini_set( 'error_log', FALSE !== $this->errorLog ? $this->errorLog : '' );
-		restore_error_handler();
 		foreach( ['HTTP_HOST', 'REQUEST_METHOD', 'REQUEST_URI', 'SCRIPT_NAME', 'HTTP_ACCEPT'] as $key )
 			putenv( $key );
 	}
@@ -222,8 +222,13 @@ class ServerTest extends TestCase
 		restore_error_handler();
 		$status	= (int) $server->getResponse()->getStatus();
 		$headers	= [];
-		foreach( $server->getResponse()->getHeaders() as $field )
-			$headers[strtolower( $field->getName() )]	= (string) $field->getValue();
+		foreach( $server->getResponse()->getHeaders() as $field ){
+			if( !$field instanceof HeaderField )
+				continue;
+			$name	= $field->getName();
+			$value	= $field->getValue();
+			$headers[strtolower( $name )]	= (string) $value;
+		}
 		return [$status, $body, $headers];
 	}
 }

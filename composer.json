@@ -1,7 +1,8 @@
 {
   "name": "ceus-media/rest",
+  "description": "REST server and client library for CeusMedia projects.",
   "license": [
-    "GPL-3.0+"
+    "GPL-3.0-or-later"
   ],
   "authors": [
     {
@@ -17,20 +18,20 @@
   },
   "minimum-stability": "dev",
   "require": {
-    "php": "^8.3",
+    "php": "^8.5",
     "ext-ctype": "*",
     "ext-curl": "*",
     "psr/simple-cache": "^3.0",
-    "ceus-media/common": "1.1.* | 1.1.x-dev",
-    "ceus-media/router": "0.6.* | 0.6.x-dev"
+    "ceus-media/common": "1.2.* | 1.2.x-dev",
+    "ceus-media/router": "0.7.* | 0.7.x-dev"
   },
   "require-dev": {
-    "ceus-media/cache": "0.7.* | 0.7.x-dev",
+    "ceus-media/cache": "0.8.* | 0.8.x-dev",
     "ceus-media/doc-creator": "1.1.* | 1.1.x-dev",
     "php-parallel-lint/php-parallel-lint": "*",
     "phpstan/phpstan": "2.*",
     "phpstan/phpstan-strict-rules": "2.*",
-    "phpunit/phpunit": "10.*"
+    "phpunit/phpunit": "13.*"
   },
   "autoload": {
     "psr-4": {
@@ -82,8 +83,8 @@
   },
   "scripts-descriptions": {
     "dev:all": "Install, test syntax, run PHPStan and PHPUnit",
-    "dev:install": "Installs project dependencies for Development stage",
-    "dev:update": "Updates project dependencies for Development stage",
+    "dev:install-quiet": "Installs project dependencies for Development stage",
+    "dev:update-quiet": "Updates project dependencies for Development stage",
     "dev:phpstan": "Validate codebase with PHPStan",
     "dev:phpstan-clear": "Clear PHPStan cache",
     "dev:phpstan-save": "Store current results in ignore list",

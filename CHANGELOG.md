@@ -1,6 +1,12 @@
 
 # Changelog of CeusMedia/REST
 
+## Unreleased (0.6.x)
+
+- System
+  - Require PHP 8.5 and update development dependencies.
+  - Update CeusMedia Common, Router and Cache to their PHP 8.5-compatible releases.
+
 ## Unreleased (0.5.x)
 
 - Security

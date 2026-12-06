@@ -146,9 +146,10 @@ class Server
 		$this->errorFormatter	= new ErrorFormatter();
 		$this->options	= new Dictionary( $this->mergeOptions( $this->defaultOptions, $options ) );
 //		Log::debug( '> Options: ', $this->options->getAll() );
-		Log::debug( '> Context Class: '.$this->options->get( 'classContext' ) );
-		/** @var string $contextClassName */
 		$contextClassName	= $this->options->get( 'classContext' );
+		if( !is_string( $contextClassName ) )
+			throw new RuntimeException( 'Context class must be a class name' );
+		Log::debug( '> Context Class: '.$contextClassName );
 		/** @var Context|FrameworkEnvironment $context */
 		$context			= ObjectFactory::createObject( $contextClassName );
 		$this->context		= $context;
@@ -298,15 +299,11 @@ class Server
 		$method		= $this->context->getRequest()->getMethod();
 		Log::debug( 'REST Server: handleRequest: path => '.$path );
 
-		if( str_contains( $path, '#' ) ){
-			/** @var int $position */
-			$position	= strpos( $path, '#' );
+		if( FALSE !== ( $position = strpos( $path, '#' ) ) ){
 			$fragment	= substr( $path, $position + 1 );			//  @todo fragment is unused atm, just cut off
 			$path		= substr( $path, 0, $position );
 		}
-		if( str_contains( $path, '?' ) ){
-			/** @var int $position */
-			$position	= strpos( $path, '?' );
+		if( FALSE !== ( $position = strpos( $path, '?' ) ) ){
 			$parameters	= substr( $path, $position + 1 );			//  @todo $parameters is unused atm, just cut off
 			$path		= substr( $path, 0, $position );
 		}
@@ -355,7 +352,7 @@ class Server
 	/**
 	 *	@param		string		$className
 	 *	@param		string		$method
-	 *	@param		array		$options
+	 *	@param		array<string,mixed>	$options
 	 *	@return		self
 	 */
 	/**
@@ -373,7 +370,7 @@ class Server
 	 *	Registers an access check by class and method, which returns an empty string if granted.
 	 *	@param		string		$className
 	 *	@param		string		$method
-	 *	@param		array		$options
+	 *	@param		array<string,mixed>	$options
 	 *	@return		self
 	 *	@deprecated	use addAccessCheck() with an AccessCheckInterface instead
 	 */
@@ -547,8 +544,9 @@ class Server
 		/** @var array $accepts */
 		$accepts	= $acceptHeader->getValue( TRUE );
 		Log::debug( '> accepts by request: '.json_encode( $accepts ) );
-		if( '' !== $this->options->get( 'forceMimeType', '' ) ){
-			$accepts	= [$this->options->get( 'forceMimeType' ) => 1];
+		$forceMimeType	= $this->options->get( 'forceMimeType' );
+		if( is_string( $forceMimeType ) && '' !== $forceMimeType ){
+			$accepts	= [$forceMimeType => 1];
 			Log::debug( '> accepts by force: '.json_encode( $accepts ) );
 		}
 

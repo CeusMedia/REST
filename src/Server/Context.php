@@ -50,9 +50,9 @@ class Context extends Dictionary
 	protected Router $router;
 	protected OutputBuffer $buffer;
 
-	public function __construct()
+	public function __construct( array $array = [], bool $caseSensitive = TRUE )
 	{
-		parent::__construct();
+		parent::__construct( $array, $caseSensitive );
 		$this->request		= new HttpRequest();
 		$this->response		= new HttpResponse();
 		$this->router		= new Router();

@@ -64,30 +64,41 @@ class User extends AbstractAccessCheck
 	public function perform( HttpRequest $request ): string
 	{
 		Log::debug( 'AccessCheck: User: perform' );
-		$filePath	= (string) $this->options['filePath'];
+		$filePath	= $this->options['filePath'];
+		if( !is_string( $filePath ) )
+			return 'Access denied';
 		if( !file_exists( $filePath ) ){
 			Log::error( 'AccessCheck: User: users file missing: '.$filePath );
 			return 'Access denied';
 		}
-		$data	= (array) JsonReader::load( $filePath, TRUE );
+		$data	= JsonReader::load( $filePath, TRUE );
+		if( !is_array( $data ) )
+			return 'Access denied';
+		/** @var array<string,object{password: string, enabled: bool}> $users */
 		$users	= [];
 		foreach( $data as $key => $value ){
+			if( !is_string( $key ) || !is_array( $value ) )
+				continue;
 			if( isset( $value['disabled'] ) ){
 				unset( $value['disabled'] );
 				$value['enabled']	= FALSE;
 			}
-			$users[$key]	= (object) array_merge( [
-				'password'	=> '',
-				'enabled'	=> TRUE,
-			], $value );
+			$password	= $value['password'] ?? '';
+			$enabled	= $value['enabled'] ?? TRUE;
+			$users[$key]	= (object) [
+				'password'	=> is_string( $password ) ? $password : '',
+				'enabled'	=> (bool) $enabled,
+			];
 		}
-		$givenUsername	= trim( (string) ( $_SERVER['PHP_AUTH_USER'] ?? '' ) );
-		$givenPassword	= (string) ( $_SERVER['PHP_AUTH_PW'] ?? '' );
+		$username		= $_SERVER['PHP_AUTH_USER'] ?? '';
+		$givenUsername	= trim( is_string( $username ) ? $username : '' );
+		$password		= $_SERVER['PHP_AUTH_PW'] ?? '';
+		$givenPassword	= is_string( $password ) ? $password : '';
 		if( '' === $givenUsername || '' === $givenPassword )
 			return 'Access denied';
 
 		$user		= $users[$givenUsername] ?? NULL;
-		$stored		= NULL !== $user ? (string) $user->password : '';
+		$stored		= NULL !== $user ? $user->password : '';
 		$isHash		= NULL !== password_get_info( $stored )['algo'];
 		//  verify also for unknown users, so the response time reveals nothing
 		$valid		= $isHash
