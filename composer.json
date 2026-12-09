@@ -27,7 +27,7 @@
   },
   "require-dev": {
     "ceus-media/cache": "0.8.* | 0.8.x-dev",
-    "ceus-media/doc-creator": "1.1.* | 1.1.x-dev",
+    "ceus-media/doc-creator": "1.2.* | 1.2.x-dev",
     "php-parallel-lint/php-parallel-lint": "*",
     "phpstan/phpstan": "2.*",
     "phpstan/phpstan-strict-rules": "2.*",
