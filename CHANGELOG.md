@@ -1,6 +1,12 @@
 
 # Changelog of CeusMedia/REST
 
+## Unreleased (0.6.x)
+
+- Features
+  - Restore default and `Accept`-header content negotiation, including quality values, wildcards, and format extensions in request paths.
+  - Import missing HTTP request variables from `$_SERVER` into the environment for SAPI compatibility.
+
 ## 0.6.0 (2026-12-09)
 
 - System

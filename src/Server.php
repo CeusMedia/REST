@@ -74,6 +74,8 @@ class Server
 	protected array $defaultOptions	= [
 		'classContext'		=> Server\Context::class,
 		'forceMimeType'		=> NULL,
+		//  format for "Accept: */*" and requests without an Accept header
+		'defaultMimeType'	=> 'application/json',
 		'routesFile'		=> NULL,
 		'routesFolder'		=> NULL,
 		'formats'			=> [
@@ -106,6 +108,7 @@ class Server
 
 	/** Error levels which end the script, handled on shutdown */
 	protected const array FATAL_ERROR_LEVELS		= [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR];
+	protected const array ENVIRONMENT_KEYS	= ['HTTP_HOST', 'HTTP_REFERER', 'REMOTE_ADDR', 'REQUEST_METHOD', 'REQUEST_SCHEME', 'REQUEST_URI', 'SCRIPT_NAME'];
 
 	/** @var FormatInterface[] array  */
 	protected array $formats		= [];
@@ -115,6 +118,9 @@ class Server
 
 	/** @var array<int,AccessCheckInterface> $accessChecks */
 	protected array $accessChecks	= [];
+
+	/** Format requested by an extension of the path, e.g. /users.json. */
+	protected ?FormatInterface $formatByExtension	= NULL;
 
 	protected ErrorFormatterInterface $errorFormatter;
 
@@ -135,6 +141,7 @@ class Server
 	 */
 	public function __construct( Dictionary|array $options = [] )
 	{
+		static::importServerVariablesToEnvironment();
 		if( FALSE === getenv( 'HTTP_HOST' ) )
 			throw new RuntimeException( 'Server can only run in an HTTP environment' );
 
@@ -297,6 +304,7 @@ class Server
 	{
 		$path		= $this->context->getRequest()->getPath();
 		$method		= $this->context->getRequest()->getMethod();
+		$this->formatByExtension	= NULL;
 		Log::debug( 'REST Server: handleRequest: path => '.$path );
 
 		if( FALSE !== ( $position = strpos( $path, '#' ) ) ){
@@ -313,11 +321,13 @@ class Server
 			$this->context->getRouter()->setMethod( $method );
 			ob_start();
 			/** @var Route $route */
-			$route		= $this->context->getRouter()->resolve( $path );
+			$route		= $this->resolveRoute( $path );
 			Log::debug( 'REST Server: handleRequest: resolved route', $route );
 			$buffer		= (string) ob_get_clean();
 			$this->checkAccess( $route );
 			Log::debug( 'REST Server: handleRequest: is accessible' );
+			//  negotiate before the controller so an unacceptable format has no side effects
+			$format		= $this->negotiateResponseFormat();
 			/** @var object|array|scalar|null $result */
 			$result		= $this->realizeResolvedRoute( $route );
 			if( NULL === $result ){
@@ -329,7 +339,6 @@ class Server
 				ResponseSender::sendResponse( $this->context->getResponse(), NULL, FALSE );
 				return;
 			}
-			$format		= $this->negotiateResponseFormat();
 			Log::debug( 'REST Server: handleRequest: result:', $result );
 			$content	= $format->transform( $this->context->getResponse(), $result );
 			$this->log( 200 );
@@ -397,6 +406,21 @@ class Server
 	}
 
 	/*  --  PROTECTED  --  */
+
+	/**
+	 *	Copies request variables from $_SERVER to the environment, if missing there.
+	 *	Some SAPIs, such as the built-in web server, do not provide them via getenv().
+	 */
+	protected static function importServerVariablesToEnvironment(): void
+	{
+		/** @var list<string> $keys */
+		$keys	= static::ENVIRONMENT_KEYS;
+		foreach( $keys as $key ){
+			$value	= $_SERVER[$key] ?? NULL;
+			if( FALSE === getenv( $key ) && is_string( $value ) )
+				putenv( $key.'='.$value );
+		}
+	}
 
 	/**
 	 *	@param		Route		$route
@@ -512,16 +536,83 @@ class Server
 	}
 
 	/**
-	 *	@param		array		$accepts
+	 *	Returns the enabled formats, with the configured default MIME type first.
+	 *	@return		array<int,FormatInterface>
+	 */
+	protected function getFormatsByPreference(): array
+	{
+		/** @var string|NULL $defaultMimeType */
+		$defaultMimeType	= $this->options->get( 'defaultMimeType' );
+		$preferred	= [];
+		$others		= [];
+		foreach( $this->formats as $format ){
+			if( is_string( $defaultMimeType ) && in_array( $defaultMimeType, $format->getMimeTypes(), TRUE ) )
+				$preferred[]	= $format;
+			else
+				$others[]	= $format;
+		}
+		return array_merge( $preferred, $others );
+	}
+
+	/**
+	 *	Parses an Accept header into media ranges and qualities, sorted by quality,
+	 *	specificity, then position. Parameters other than q are ignored.
+	 *	@param		string		$header
+	 *	@return		array<string,float>
+	 */
+	protected function parseAcceptHeader( string $header ): array
+	{
+		/** @var list<array{string,float,int,int}> $entries */
+		$entries	= [];
+		foreach( explode( ',', $header ) as $position => $part ){
+			$parameters	= array_map( 'trim', explode( ';', $part ) );
+			$mimeType	= strtolower( $parameters[0] );
+			array_shift( $parameters );
+			if( 1 !== preg_match( '@^[^\s/]+/[^\s/]+$@', $mimeType ) )
+				continue;
+			$quality	= 1.0;
+			foreach( $parameters as $parameter )
+				if( 1 === preg_match( '/^q\s*=\s*([01](?:\.\d{0,3})?)$/i', $parameter, $matches ) )
+					$quality	= min( 1.0, (float) $matches[1] );
+			$specificity	= '*/*' === $mimeType ? 0 : ( str_ends_with( $mimeType, '/*' ) ? 1 : 2 );
+			$entries[]	= [$mimeType, $quality, $specificity, $position];
+		}
+		usort( $entries, static function( array $a, array $b ): int {
+			$quality	= $b[1] <=> $a[1];
+			if( 0 !== $quality )
+				return $quality;
+			$specificity	= $b[2] <=> $a[2];
+			if( 0 !== $specificity )
+				return $specificity;
+			return $a[3] <=> $b[3];
+		} );
+		$accepts	= [];
+		foreach( $entries as [$mimeType, $quality] )
+			$accepts[$mimeType]	??= $quality;
+		return $accepts;
+	}
+
+	/**
+	 *	Returns the first enabled format matching the accepted media ranges.
+	 *	@param		array<string,float>	$accepts	Media ranges sorted by preference
 	 *	@return		FormatInterface|NULL
 	 */
 	protected function matchAcceptsWithFormats( array $accepts ): ?FormatInterface
 	{
-		foreach( $accepts as $mimeType => $quality ){
-			foreach( $this->formats as $format ){
-				if( in_array( $mimeType, $format->getMimeTypes(), TRUE ) ){
-					Log::debug( '> matched format: '.$mimeType );
-					return $format;
+		$excluded	= array_keys( array_filter( $accepts, static fn( float $quality ): bool => $quality <= 0 ) );
+		foreach( $accepts as $range => $quality ){
+			if( $quality <= 0 )
+				continue;
+			foreach( $this->getFormatsByPreference() as $format ){
+				foreach( $format->getMimeTypes() as $mimeType ){
+					if( in_array( $mimeType, $excluded, TRUE ) )
+						continue;
+					$isMatching	= '*/*' === $range || $range === $mimeType
+						|| ( str_ends_with( $range, '/*' ) && str_starts_with( $mimeType, substr( $range, 0, -1 ) ) );
+					if( $isMatching ){
+						Log::debug( '> matched format: '.$mimeType.' by '.$range );
+						return $format;
+					}
 				}
 			}
 		}
@@ -534,37 +625,63 @@ class Server
 	protected function negotiateResponseFormat(): FormatInterface
 	{
 		Log::debug( 'REST Server: negotiateResponseFormat' );
-		$path			= $this->context->getRequest()->getPath();
-		Log::debug( '> path: '.$path );
+		if( NULL !== $this->formatByExtension ){
+			Log::debug( '> format by extension: '.$this->formatByExtension->getExtension() );
+			return $this->formatByExtension;
+		}
+		$forceMimeType	= $this->options->get( 'forceMimeType' );
+		$forceMimeType	= is_string( $forceMimeType ) ? trim( $forceMimeType ) : '';
+		if( '' !== $forceMimeType ){
+			Log::debug( '> accepts by force: '.$forceMimeType );
+			$format	= $this->matchAcceptsWithFormats( [strtolower( $forceMimeType ) => 1.0] );
+			if( NULL === $format )
+				throw new RuntimeException( 'Forced MIME type "'.$forceMimeType.'" is not supported by an enabled format', 500 );
+			return $format;
+		}
 		/** @var HeaderField|NULL $acceptHeader */
 		$acceptHeader	= $this->context->getRequest()->getHeadersByName( 'Accept', TRUE );
-		if( NULL === $acceptHeader )
-			throw new RuntimeException( 'No accept header set' );
-
-		/** @var array $accepts */
-		$accepts	= $acceptHeader->getValue( TRUE );
+		$acceptValue	= NULL !== $acceptHeader ? $acceptHeader->getValue() : '';
+		$acceptValue	= is_string( $acceptValue ) ? trim( $acceptValue ) : '';
+		$accepts	= '' !== $acceptValue ? $this->parseAcceptHeader( $acceptValue ) : ['*/*' => 1.0];
 		Log::debug( '> accepts by request: '.json_encode( $accepts ) );
-		$forceMimeType	= $this->options->get( 'forceMimeType' );
-		if( is_string( $forceMimeType ) && '' !== $forceMimeType ){
-			$accepts	= [$forceMimeType => 1];
-			Log::debug( '> accepts by force: '.json_encode( $accepts ) );
-		}
-
-		if( preg_match( '/\.\w+$/', $path ) === 0 ){
-			foreach( $this->formats as $format ){
-				$extension	= preg_quote( $format->getExtension(), '/' );
-				if( preg_match( '/'.$extension.'$/', $path ) === 1 ){
-					$accepts	= [$format->getMimeTypes()[0] => 1];
-					Log::debug( '> accepts by extension: '.json_encode( $accepts ) );
-				}
-			}
-		}
-		Log::debug( '> accepts finally: '.json_encode( $accepts ) );
-
 		$format	= $this->matchAcceptsWithFormats( $accepts );
 		if( NULL === $format )
-			throw new RuntimeException( 'Content type is not supported (no acceptable format found)' );
+			throw new RuntimeException( 'Not Acceptable', 406 );
 		return $format;
+	}
+
+	/**
+	 *	Resolves the route, falling back to an enabled format extension only when the exact path is absent.
+	 *	@param		string		$path
+	 *	@return		Route
+	 *	@throws		ResolverException
+	 */
+	protected function resolveRoute( string $path ): Route
+	{
+		$router	= $this->context->getRouter();
+		try{
+			/** @var Route $route */
+			$route	= $router->resolve( $path );
+			return $route;
+		}
+		catch( ResolverException $e ){
+			foreach( $this->formats as $format ){
+				$extension	= $format->getExtension();
+				if( '' === $extension || !str_ends_with( $path, $extension ) || $path === $extension )
+					continue;
+				try{
+					/** @var Route $route */
+					$route	= $router->resolve( substr( $path, 0, -strlen( $extension ) ) );
+				}
+				catch( ResolverException ){
+					continue;
+				}
+				Log::debug( 'REST Server: resolveRoute: format by extension '.$extension );
+				$this->formatByExtension	= $format;
+				return $route;
+			}
+			throw $e;
+		}
 	}
 
 	/**
