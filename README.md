@@ -1,6 +1,6 @@
 # CeusMedia/REST
 
-![Branch](https://img.shields.io/badge/Branch-0.5.x-blue?style=flat-square)
+![Branch](https://img.shields.io/badge/Branch-0.6.x-blue?style=flat-square)
 ![Release](https://img.shields.io/badge/Release-0.5.0-blue?style=flat-square)
 ![PHP version](https://img.shields.io/badge/PHP-%5E8.3-blue?style=flat-square&color=777BB4)
 ![PHPStan level](https://img.shields.io/badge/PHPStan_level-max+strict-darkgreen?style=flat-square)
@@ -22,6 +22,7 @@ The client talks to any REST API via cURL and decodes the answer for you.
 - [Server](#server)
   - [Routes](#routes)
   - [Controllers](#controllers)
+  - [Conditional caching](#conditional-caching)
   - [Response formats](#response-formats)
   - [Options](#options)
   - [Access checks](#access-checks)
@@ -42,6 +43,7 @@ The client talks to any REST API via cURL and decodes the answer for you.
 | 🛡️ **Safe errors** | No stack traces or internals sent to clients; errors are logged and answered in the negotiated format |
 | 🧩 **Configurable error bodies** | Own error structure or translated messages via an error formatter |
 | 📄 **Pagination** | `Link` headers (`FIRST`, `PREV`, `NEXT`, `LAST`) from controllers with one call |
+| ♻️ **Conditional caching** | `ETag` and `Last-Modified` validators with automatic `304 Not Modified` responses |
 | 🌐 **CORS & security headers** | CORS headers out of the box, recommended security headers as a constant |
 | 🔌 **Framework ready** | Runs standalone or with an environment of the Hydrogen framework as controller context |
 | 📡 **Client** | cURL based client with `GET`, `POST`, `PUT`, `DELETE`, Basic auth, custom headers and logging |
@@ -135,6 +137,83 @@ Each route maps a `pattern` and HTTP `method` to a `controller` class and `actio
 Path arguments like `:userId` are passed to the action as parameters.
 Routes may also declare `roles` and `meta` information, used by the [access checks](#access-checks).
 
+#### Middleware
+
+Add custom request processing without subclassing `Server`. Middleware wraps the built-in pipeline;
+instances run in registration order, and their code after `$next()` runs after the built-in response is prepared.
+Exceptions from custom middleware use the same error handling as the rest of the request:
+
+```php
+use CeusMedia\REST\Server\Pipeline\MiddlewareInterface;
+use CeusMedia\REST\Server\Pipeline\RequestContext;
+
+$server->addMiddleware( new class implements MiddlewareInterface {
+	public function process( RequestContext $requestContext, callable $next ): void
+	{
+		$next( $requestContext );
+		$requestContext->response->addHeaderPair( 'X-Processed-By', 'api', TRUE );
+	}
+} );
+```
+
+The built-in stages run in this order. Custom middleware wraps the whole built-in pipeline; it is not inserted between its stages. Requests travel down the graph, and middleware resumes in reverse order after `$next()` returns.
+
+```mermaid
+flowchart TD
+    Request[Incoming request] --> Observer[ResponseObserverMiddleware]
+    Observer --> Errors[ErrorHandlingMiddleware]
+    Errors --> Custom[Custom middleware<br/>in registration order]
+    Custom --> Preparation[Request preparation]
+    Preparation --> Options{Automatic OPTIONS response?}
+    Options -- yes --> OptionsResponse[Prepare OPTIONS response]
+    Options -- no --> Routing[Resolve route]
+    Routing --> Access[AccessCheckMiddleware]
+    Access -- allowed --> Negotiation[ContentNegotiationMiddleware]
+    Negotiation --> Dispatch[ControllerDispatchMiddleware]
+    Dispatch --> Conditional[ConditionalRequestMiddleware]
+    Conditional --> Success[Prepare success response]
+    Access -- denied --> ErrorResponse[Prepare error response]
+    Errors -. catches exceptions from downstream stages .-> ErrorResponse
+    OptionsResponse --> Response[Prepared response]
+    Success --> Response
+    ErrorResponse --> Response
+```
+
+#### OpenAPI
+
+Generate an OpenAPI 3.1 document from the registered routes. Path arguments are converted to required OpenAPI path parameters; add an `openapi` Operation Object under route `meta` for details such as summaries, schemas and documented responses:
+
+```json
+{
+	"pattern": "/users/:userId",
+	"method": "GET",
+	"controller": "Controller_User",
+	"action": "read",
+	"meta": {
+		"openapi": {
+			"summary": "Get a user",
+			"operationId": "getUser",
+			"tags": ["Users"],
+			"responses": {
+				"200": {"description": "The user"},
+				"404": {"description": "User not found"}
+			}
+		}
+	}
+}
+```
+
+```php
+$document = $server->getOpenApiDocument(
+	['title' => 'Users API', 'version' => '1.0.0'],
+	[['url' => 'https://api.example.org']],
+	['schemas' => ['User' => ['type' => 'object']]]
+);
+$json = json_encode( $document, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR );
+```
+
+`info.title` and `info.version` are required. The third argument supplies OpenAPI `components` such as reusable schemas and security schemes; add operation-level `security` in `meta.openapi` as needed. Application roles are not translated automatically because their authentication scheme is application-specific. The document includes the server's implicit `HEAD` and `OPTIONS` behavior; optional trailing route arguments are represented as separate paths. Routes resolving to the same OpenAPI path and method, or duplicate `operationId` values, are rejected because they would make the specification ambiguous or invalid.
+
 ### Controllers
 
 Controllers receive the server context (request, response, router, resources) in their constructor.
@@ -142,11 +221,63 @@ Extending `CeusMedia\REST\Server\Controller` gives access to it via `$this->reso
 
 | Return value of an action | Response |
 |---|---|
-| array, object, scalar | `200 OK`, body in negotiated format |
-| `NULL` | `204 No Content` |
+| array, object, scalar | Controller-selected status (default `200 OK`), body in negotiated format |
+| `NULL` | `204 No Content`, unless the controller set another status |
 | throws `OutOfRangeException` | `404 Not Found` with its message |
 | throws exception with code `4xx` | that status with its message |
 | throws anything else | `500 Internal Server Error`, generic message, details logged |
+
+Controllers extending `CeusMedia\REST\Server\Controller` can set a status and headers before returning:
+
+```php
+$this->setResponseStatus( 201 );
+$this->setResponseHeader( 'Location', '/users/42' );
+return ['id' => 42];
+```
+
+Use `addResponseHeader()` to append a repeatable header such as `Link`. If no explicit `HEAD` route exists, `HEAD` uses the matching `GET` route and sends no body. A method mismatch on a known route returns `405 Method Not Allowed` with `Allow`; an `OPTIONS` request without an explicit route returns `204 No Content` with the allowed methods. Response bodies are suppressed for `HEAD`, `1xx`, `204`, `205` and `304`.
+
+#### Conditional caching
+
+Set response validators to enable conditional `GET`/`HEAD` requests, and choose a cache policy explicitly:
+
+```php
+public function read(): array
+{
+	$this->setResponseETag( 'user-42-v3' )
+		->setResponseLastModified( new \DateTimeImmutable( '2026-12-01T12:00:00+00:00' ) )
+		->setResponseCacheControl( 'private, max-age=60' );
+	return ['id' => 42, 'name' => 'Alice'];
+}
+```
+
+`setResponseETag()` takes the opaque tag without quotes and adds them; pass `TRUE` as its second argument for a weak tag. The server compares `If-None-Match` using weak comparison (including tag lists and `*`) and, only when that header is absent, falls back to `If-Modified-Since`. A matching validator changes a `200` response to `304 Not Modified`, retains the validators and cache headers, and omits the body. The controller still runs so authorization and representation-specific logic are not bypassed. Cache policy is never enabled automatically; choose `Cache-Control` deliberately, especially for personalized responses. Use `Server::SECURE_RESPONSE_HEADERS` to apply `Cache-Control: no-store` to every response.
+
+#### JSON requests and input validation
+
+Controllers extending `CeusMedia\REST\Server\Controller` can decode JSON request bodies and validate the resulting fields with reusable rules:
+
+```php
+public function create(): array
+{
+	$input	= $this->getJsonBody();
+	$data	= $this->validateInput( $input, [
+		'name' => ['required' => TRUE, 'type' => 'string', 'min' => 2, 'max' => 80],
+		'email' => ['required' => TRUE, 'type' => 'email'],
+		'age' => ['type' => 'integer', 'min' => 18],
+		'role' => ['values' => ['reader', 'editor']],
+	] );
+	return ['id' => 42, 'name' => $data['name']];
+}
+```
+
+`getJsonBody()` accepts `application/json` and structured `application/*+json` media types, including parameters such as `charset=utf-8`; malformed JSON, a missing required body, and unsupported media types produce `400`, `400`, and `415` respectively. Pass `FALSE` to allow an empty body. The top-level JSON value must be an object or array. Supported validation rules are `required`, `type` (`string`, `integer`, `number`, `boolean`, `array`, or `email`), `min`, `max`, and strict `values`; `min`/`max` measure numeric values, Unicode string length, or array item count. `required` rejects missing, `null`, blank-string, and empty-array values; missing or `null` optional fields are ignored. Invalid fields throw `ValidationException` and return `422` with stable field messages:
+
+The exception class is `CeusMedia\REST\Server\Validation\ValidationException`.
+
+```json
+{"error":{"status":422,"message":"Validation failed","fields":{"name":["This field is required."]}}}
+```
 
 Shared objects like database connections can be registered on the server and read in controllers:
 
@@ -211,6 +342,21 @@ Own formats implement `Server\Format\FormatInterface` and are enabled with their
 Access checks run in order of registration after the route is resolved and before the controller is called.
 The first denial ends the request.
 
+This graph shows the order used in the example below; add, remove, or reorder checks with `addAccessCheck()` as needed:
+
+```mermaid
+flowchart TD
+    Route[Route resolved] --> Origin{Origin check}
+    Origin -- allow --> RateLimit{RateLimit check}
+    Origin -- deny --> Denied403[403 response]
+    RateLimit -- allow --> FailureLimit{FailureLimit check}
+    RateLimit -- deny --> Denied429a[429 response]
+    FailureLimit -- allow --> RouteAccess{RouteAccess role check}
+    FailureLimit -- deny --> Denied429b[429 response]
+    RouteAccess -- allow --> Controller[Controller runs]
+    RouteAccess -- deny --> DeniedAuth[401 or 403 response]
+```
+
 ```php
 use CeusMedia\REST\Server;
 use CeusMedia\REST\Server\AccessCheck;
@@ -255,10 +401,10 @@ Routes declare roles and meta information:
 | `FailureLimit` | Failed requests (default `401`, `403`) per client IP and group – slows down brute force | `429` + `Retry-After` |
 | `RouteAccess` | Roles of the route against roles from your `AuthenticatorInterface`; meta `public` opens a route | `401` / `403` |
 
-`$authenticator` is your implementation of `Server\AuthenticatorInterface`:
+`$authenticator` is your implementation of `Server\AccessCheck\AuthenticatorInterface`:
 
 ```php
-class TokenAuthenticator implements Server\AuthenticatorInterface
+class TokenAuthenticator implements Server\AccessCheck\AuthenticatorInterface
 {
 	public function getRoles( HttpRequest $request ): array
 	{
@@ -267,9 +413,14 @@ class TokenAuthenticator implements Server\AuthenticatorInterface
 }
 ```
 
-**Own checks** implement `AccessCheck\AccessCheckInterface` and return `AccessResult::allow()` or
-`AccessResult::deny( $status, $message, $headers )`. To also see the status of every response
-(like `FailureLimit` does), implement `AccessCheck\ResponseObserverInterface`.
+**Own checks** implement `AccessCheck\AccessCheckInterface` and return `AccessCheck\AccessResult::allow()` or
+`AccessCheck\AccessResult::deny( $status, $message, $headers )`. To also see the status of every response
+(like `FailureLimit` does), implement `AccessCheck\ResponseObserverInterface`; it is registered automatically
+with the check. A standalone observer can implement `Server\Response\ResponseObserverInterface` and be registered
+with `$server->addResponseObserver( $observer )` without running as an access check.
+
+Access-control types are under `Server\AccessCheck`, including `AccessResult`, `AccessDeniedException`,
+`AuthenticatorInterface` and `AbstractAccessCheck`.
 
 <details>
 <summary>Older checks: <code>Auth</code>, <code>User</code>, <code>IP</code></summary>
@@ -303,12 +454,15 @@ Errors and denied requests are answered in the negotiated format with the same s
 
 To change the structure or translate the texts, set an error formatter:
 
+Use `CeusMedia\REST\Server\Response\ErrorFormatter` and
+`CeusMedia\REST\Server\Response\ErrorFormatterInterface` to configure error formatting.
+
 ```php
 //  texts by status
-$server->setErrorFormatter( new Server\ErrorFormatter( [401 => 'Bitte anmelden.', 500 => 'Interner Fehler.'] ) );
+$server->setErrorFormatter( new Server\Response\ErrorFormatter( [401 => 'Bitte anmelden.', 500 => 'Interner Fehler.'] ) );
 
-//  own structure: implement Server\ErrorFormatterInterface
-$server->setErrorFormatter( new class implements Server\ErrorFormatterInterface {
+//  own structure: implement Server\Response\ErrorFormatterInterface
+$server->setErrorFormatter( new class implements Server\Response\ErrorFormatterInterface {
 	public function format( int $status, string $message, ?Throwable $exception = NULL ): array
 	{
 		return ['error' => ['code' => 'http'.$status, 'status' => $status, 'message' => $message]];

@@ -2,7 +2,7 @@
 
 use CeusMedia\Common\FS\File\JSON\Reader as JsonReader;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
-use CeusMedia\REST\Server\AuthenticatorInterface;
+use CeusMedia\REST\Server\AccessCheck\AuthenticatorInterface;
 
 /**
  *	Demo authenticator: HTTP Basic auth against a JSON file of users,

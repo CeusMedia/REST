@@ -29,8 +29,7 @@ declare(strict_types=1);
 
 namespace CeusMedia\REST\Server\AccessCheck;
 
-use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
-use CeusMedia\Router\Route;
+use CeusMedia\REST\Server\Response\ResponseObserverInterface as BaseResponseObserverInterface;
 
 /**
  *	Access checks implementing this interface are told the status of every response of a resolved route,
@@ -43,15 +42,4 @@ use CeusMedia\Router\Route;
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-interface ResponseObserverInterface
-{
-	/**
-	 *	Called after the response status is known, before it is sent.
-	 *	Exceptions are logged and do not change the response.
-	 *	@param		HttpRequest		$request
-	 *	@param		Route			$route		Resolved route, incl. roles and meta information
-	 *	@param		int				$status		HTTP status of the response
-	 *	@return		void
-	 */
-	public function observeResponse( HttpRequest $request, Route $route, int $status ): void;
-}
+interface ResponseObserverInterface extends BaseResponseObserverInterface {}

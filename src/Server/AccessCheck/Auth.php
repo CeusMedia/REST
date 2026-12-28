@@ -29,7 +29,6 @@ namespace CeusMedia\REST\Server\AccessCheck;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\HydrogenFramework\Environment as FrameworkEnvironment;
-use CeusMedia\REST\Server\AbstractAccessCheck;
 use CeusMedia\REST\Server\Context;
 use CeusMedia\Router\Log;
 

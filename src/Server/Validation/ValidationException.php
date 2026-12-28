@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 /**
- *	Interface for applications to tell the roles of a request.
+ *	...
  *
- *	Copyright (c) 2026 Christian Würker (ceusmedia.de)
+ *	Copyright (c) 2007-2023 Christian Würker (ceusmedia.de)
  *
  *	This program is free software: you can redistribute it and/or modify
  *	it under the terms of the GNU General Public License as published by
@@ -22,31 +22,32 @@ declare(strict_types=1);
  *	@category		Library
  *	@package		CeusMedia_REST_Server
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
- *	@copyright		2026 Christian Würker
+ *	@copyright		2007-2023 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
+namespace CeusMedia\REST\Server\Validation;
 
-namespace CeusMedia\REST\Server;
-
-use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use RuntimeException;
 
 /**
- *	Implemented by applications (sessions, tokens, ...) and used by AccessCheck\RouteAccess.
- *
- *	@category		Library
- *	@package		CeusMedia_REST_Server
- *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
- *	@copyright		2026 Christian Würker
- *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
- *	@link			https://github.com/CeusMedia/REST
+ *	Carries field-level input validation errors for an HTTP 422 response.
  */
-interface AuthenticatorInterface
+class ValidationException extends RuntimeException
 {
 	/**
-	 *	Returns the roles of the requesting client, an empty list if it is not authenticated.
-	 *	@param		HttpRequest		$request
-	 *	@return		array<int,string>
+	 *	@param	array<string,list<string>>	$errors
 	 */
-	public function getRoles( HttpRequest $request ): array;
+	public function __construct( private readonly array $errors, string $message = 'Validation failed' )
+	{
+		parent::__construct( $message, 422 );
+	}
+
+	/**
+	 *	@return	array<string,list<string>>
+	 */
+	public function getErrors(): array
+	{
+		return $this->errors;
+	}
 }

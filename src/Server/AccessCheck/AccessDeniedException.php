@@ -1,9 +1,10 @@
-<?php /** @noinspection PhpMultipleClassDeclarationsInspection */
+<?php
+declare(strict_types=1);
 
 /**
- *	...
+ *	Exception of a failed access check.
  *
- *	Copyright (c) 2007-2023 Christian Würker (ceusmedia.de)
+ *	Copyright (c) 2026 Christian Würker (ceusmedia.de)
  *
  *	This program is free software: you can redistribute it and/or modify
  *	it under the terms of the GNU General Public License as published by
@@ -19,43 +20,44 @@
  *	along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  *	@category		Library
- *	@package		CeusMedia_REST
+ *	@package		CeusMedia_REST_Server_AccessCheck
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
- *	@copyright		2007-2023 Christian Würker
+ *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-namespace CeusMedia\REST\Server;
 
-use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
-use CeusMedia\HydrogenFramework\Environment as FrameworkEnvironment;
+namespace CeusMedia\REST\Server\AccessCheck;
+
+use RuntimeException;
 
 /**
- *	...
+ *	Exception of a failed access check, answered with status 401 (or the given code) in the negotiated format.
  *
  *	@category		Library
- *	@package		CeusMedia_REST
+ *	@package		CeusMedia_REST_Server_AccessCheck
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
- *	@copyright		2007-2023 Christian Würker
+ *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-abstract class AbstractAccessCheck
+class AccessDeniedException extends RuntimeException
 {
-	protected Context|FrameworkEnvironment $context;
-	protected array $options	= [];
-
-	public function __construct( Context|FrameworkEnvironment $context, array $options = [] )
+	/**
+	 *	@param	string					$message
+	 *	@param	int						$code		HTTP status
+	 *	@param	array<string,string>	$headers	Additional response headers, e.g. Retry-After
+	 */
+	public function __construct( string $message = 'Access denied', int $code = 401, protected array $headers = [] )
 	{
-		$this->context	= $context;
-		$this->options	= $options;
+		parent::__construct( $message, $code );
 	}
 
 	/**
-	 *	Checks access. Impure: may read request state like $_SERVER, not only the given request.
-	 *	@param		HttpRequest		$request
-	 *	@return		string			Empty if granted, otherwise reason
-	 *	@phpstan-impure
+	 *	@return		array<string,string>
 	 */
-	abstract public function perform( HttpRequest $request ): string;
+	public function getHeaders(): array
+	{
+		return $this->headers;
+	}
 }

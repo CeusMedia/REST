@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- *	Exception of a failed access check.
+ *	Default builder of error response bodies.
  *
  *	Copyright (c) 2026 Christian Würker (ceusmedia.de)
  *
@@ -20,44 +20,57 @@ declare(strict_types=1);
  *	along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  *	@category		Library
- *	@package		CeusMedia_REST_Server
+ *	@package		CeusMedia_REST_Server_Response
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
 
-namespace CeusMedia\REST\Server;
+namespace CeusMedia\REST\Server\Response;
 
-use RuntimeException;
+use CeusMedia\REST\Server\Validation\ValidationException;
+use Throwable;
 
 /**
- *	Exception of a failed access check, answered with status 401 (or the given code) in the negotiated format.
+ *	Default error response body: {"error":{"status":404,"message":"..."}}.
+ *	Extend and override format() or getMessage() to change structure or texts.
  *
  *	@category		Library
- *	@package		CeusMedia_REST_Server
+ *	@package		CeusMedia_REST_Server_Response
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-class AccessDeniedException extends RuntimeException
+class ErrorFormatter implements ErrorFormatterInterface
 {
 	/**
-	 *	@param	string					$message
-	 *	@param	int						$code		HTTP status
-	 *	@param	array<string,string>	$headers	Additional response headers, e.g. Retry-After
+	 *	@param		array<int,string>	$messages		Texts by HTTP status, replacing the given message (e.g. translations)
 	 */
-	public function __construct( string $message = 'Access denied', int $code = 401, protected array $headers = [] )
+	public function __construct( protected array $messages = [] )
 	{
-		parent::__construct( $message, $code );
 	}
 
 	/**
-	 *	@return		array<string,string>
+	 *	@param		int				$status
+	 *	@param		string			$message
+	 *	@param		Throwable|NULL	$exception
+	 *	@return		array<string,mixed>
 	 */
-	public function getHeaders(): array
+	public function format( int $status, string $message, ?Throwable $exception = NULL ): array
 	{
-		return $this->headers;
+		$error	= [
+			'status'	=> $status,
+			'message'	=> $this->getMessage( $status, $message ),
+		];
+		if( $exception instanceof ValidationException )
+			$error['fields']	= $exception->getErrors();
+		return ['error' => $error];
+	}
+
+	protected function getMessage( int $status, string $message ): string
+	{
+		return $this->messages[$status] ?? $message;
 	}
 }

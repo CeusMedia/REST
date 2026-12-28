@@ -1,6 +1,47 @@
 
 # Changelog of CeusMedia/REST
 
+## Unreleased (0.6.x)
+
+- System
+  - Organize error formatter types under `Server\Response` and remove their previous top-level aliases.
+  - Organize access-control types under `Server\AccessCheck` and remove their previous top-level aliases.
+  - Remove the previous top-level aliases for request-body, validation and OpenAPI types; use their `Server\Request`, `Server\Validation` and `Server\OpenApi` names.
+  - Introduce an internal request pipeline and request-scoped context for request processing.
+  - Compose the ordered request middleware in a dedicated kernel factory.
+  - Move request-pipeline component ownership, PHP error-handler registration, and request execution into `ServerRuntime`; stop retaining protected `Server::$formats`, `Server::$errorFormatter` and `Server::$responseHeaderConfigurator` fields. Subclasses should configure formats through constructor options, errors with `setErrorFormatter()`, and response headers through `responseHeaders` and `accessControl` options.
+  - Centralize capture of the HTTP request state and output-buffer level in `RequestContext`.
+  - Keep the legacy controller context and output-buffer validation at the `Server` dispatch boundary; runtime and middleware depend on `ControllerDispatcherInterface` instead of the framework adapter.
+  - Centralize response-header, route-source and format setup in `ServerInitializer`.
+  - Remove the protected `Server::importServerVariablesToEnvironment()` and `Server::mergeOptions()` wrappers; subclasses overriding these initialization hooks must migrate.
+  - Separate request preparation, automatic `OPTIONS` handling and route resolution into dedicated pipeline middleware.
+  - Inject the route resolver and router directly into request-preparation middleware instead of passing facade callbacks.
+  - Move access-check registration into `AccessCheckRunner` and execute checks directly from pipeline middleware; subclasses overriding `Server::checkAccess()` must migrate.
+  - Decouple route resolution, automatic `OPTIONS` responses and content negotiation from the `Server` facade; subclasses overriding those protected hooks must migrate.
+  - Dispatch resolved routes through `ControllerDispatcherInterface`; subclasses overriding `Server::realizeResolvedRoute()` must migrate.
+  - Inject conditional request evaluation directly into pipeline middleware; subclasses overriding `Server::isNotModifiedRequest()`, `Server::matchesIfNoneMatch()`, `Server::getRequestHeaderValue()` or `Server::parseHttpDate()` must migrate.
+  - Finalize successful responses through injected response components instead of facade callbacks; remove `Server::setResponseBody()` and stop calling `Server::log()`, `Server::getResponseStatusCode()` and `Server::notifyResponseObservers()` overrides on the success path.
+  - Register PHP error and shutdown callbacks directly on `PhpErrorHandler`; remove the redundant `Server::handleError()` and `Server::handleFatalError()` wrappers. Subclasses overriding `Server::handleException()`, `Server::sendError()`, `Server::handleError()`, `Server::handleFatalError()`, `Server::notifyResponseObservers()` or `Server::log()` must migrate.
+  - Remove the external terminal callback from `ServerKernel::handle()`; request behavior must be expressed as middleware in the kernel pipeline.
+  - Return prepared responses from the request kernel and emit them only at the `Server` facade; fatal shutdown responses use the same emitter.
+  - Allow custom request middleware to wrap the built-in pipeline through `Server::addMiddleware()`.
+  - Register response observers independently with `Server::addResponseObserver()`; access checks implementing the legacy observer interface remain auto-registered.
+  - Notify response observers in a dedicated outer middleware after successful or handled-error response preparation.
+  - Centralize error response formatting and content negotiation in `ErrorResponder` for pipeline and PHP shutdown errors.
+  - Rename `SuccessResponder::sendResponse()` and `ErrorResponder::sendError()` to `prepareResponse()` and `prepareError()`; callers must emit the prepared HTTP response separately.
+
+## Unreleased (0.5.x)
+
+- System
+  - Support PHP 8.5 while retaining PHP 8.3 as the minimum requirement.
+
+- Features
+  - Controllers can set response status and headers; explicitly selected statuses are retained for empty results.
+  - Add `HEAD` fallback, automatic `OPTIONS`, `405 Allow` responses and body suppression for bodyless response semantics.
+  - Generate OpenAPI 3.1 documents from registered routes, with route parameters, operation metadata and reusable components.
+  - Add JSON request body parsing, content-type checks and declarative field validation with structured `422` errors.
+  - Add controller helpers for ETag, Last-Modified and Cache-Control headers, plus automatic conditional GET/HEAD responses with `304`.
+
 ## 0.5
 
 - System
