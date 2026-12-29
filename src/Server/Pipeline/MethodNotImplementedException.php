@@ -1,4 +1,4 @@
-k<?php
+<?php
 declare(strict_types=1);
 
 namespace CeusMedia\REST\Server\Pipeline;
