@@ -29,10 +29,11 @@ declare(strict_types=1);
 
 namespace CeusMedia\REST\Server\Response;
 
-use CeusMedia\Common\ADT\Collection\Dictionary;
 use CeusMedia\Common\Net\HTTP\Header\Field as HeaderField;
+use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
 use CeusMedia\Router\Log;
+use InvalidArgumentException;
 
 /**
  *	Configures static response and CORS headers.
@@ -47,25 +48,68 @@ use CeusMedia\Router\Log;
 class ResponseHeaderConfigurator
 {
 	/**
-	 *	@param array<string,string> $responseHeaders
+	 *	@param array<string,string>		$responseHeaders
+	 *	@param array<array-key,mixed>	$accessControl		CORS settings: allowOrigin, allowMethods, allowHeaders (string or list)
 	 */
-	public function configure( HttpResponse $response, array $responseHeaders, Dictionary $accessControl ): void
+	public function configure( HttpRequest $request, HttpResponse $response, array $responseHeaders, array $accessControl ): void
 	{
 		foreach( $responseHeaders as $headerKey => $headerValue )
 			$response->addHeaderPair( $headerKey, $headerValue );
 
-		$settings	= [
-			'allowOrigin'	=> 'Access-Control-Allow-Origin',
-			'allowMethods'	=> 'Access-Control-Allow-Methods',
-			'allowHeaders'	=> 'Access-Control-Allow-Headers',
+		$allowedOrigin	= $this->getAllowedOrigin( $request, $response, $this->getValues( $accessControl, 'allowOrigin' ) );
+		//  the other headers have no effect without an allowed origin
+		if( NULL === $allowedOrigin )
+			return;
+		$headers	= [
+			'Access-Control-Allow-Origin'	=> $allowedOrigin,
+			'Access-Control-Allow-Methods'	=> implode( ',', $this->getValues( $accessControl, 'allowMethods' ) ),
+			'Access-Control-Allow-Headers'	=> implode( ',', $this->getValues( $accessControl, 'allowHeaders' ) ),
 		];
-		foreach( $settings as $optionKey => $headerKey ){
-			/** @var string $headerValue */
-			$headerValue	= $accessControl->get( $optionKey );
-			if( 0 !== strlen( $headerValue ) ){
-				$response->addHeader( new HeaderField( $headerKey, $headerValue ) );
-				Log::debug( '> Access-Control: '.$optionKey.' => '.$headerValue );
-			}
+		foreach( $headers as $headerKey => $headerValue ){
+			if( '' === $headerValue )
+				continue;
+			$response->addHeader( new HeaderField( $headerKey, $headerValue ) );
+			Log::debug( '> '.$headerKey.' => '.$headerValue );
 		}
+	}
+
+	/**
+	 *	The header can name one origin only. So of several origins, the one of the request is sent, if it is allowed.
+	 *	@param	list<string>	$origins
+	 */
+	private function getAllowedOrigin( HttpRequest $request, HttpResponse $response, array $origins ): ?string
+	{
+		if( in_array( '*', $origins, TRUE ) )
+			return '*';
+		if( count( $origins ) < 2 )
+			return $origins[0] ?? NULL;
+		//  even if not allowed: caches must not reuse the response for other origins
+		$response->addHeaderPair( 'Vary', 'Origin' );
+		$origin	= $request->getHeader( 'Origin', FALSE )?->getValue();
+		return is_string( $origin ) && in_array( $origin, $origins, TRUE ) ? $origin : NULL;
+	}
+
+	/**
+	 *	@param	array<array-key,mixed>	$accessControl
+	 *	@return	list<string>
+	 *	@throws	InvalidArgumentException	If the setting is neither a string nor a list of strings.
+	 */
+	private function getValues( array $accessControl, string $key ): array
+	{
+		$setting	= $accessControl[$key] ?? NULL;
+		if( NULL === $setting || FALSE === $setting )
+			return [];
+		$values	= [];
+		foreach( is_array( $setting ) ? $setting : [$setting] as $value ){
+			if( !is_string( $value ) )
+				throw new InvalidArgumentException( 'Option accessControl.'.$key.' must be a string or a list of strings' );
+			$value	= trim( $value );
+			//  browsers send origins without trailing slash
+			if( 'allowOrigin' === $key )
+				$value	= rtrim( $value, '/' );
+			if( '' !== $value )
+				$values[]	= $value;
+		}
+		return $values;
 	}
 }

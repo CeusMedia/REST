@@ -44,7 +44,7 @@ The client talks to any REST API via cURL and decodes the answer for you.
 | 🧩 **Configurable error bodies** | Own error structure or translated messages via an error formatter |
 | 📄 **Pagination** | `Link` headers (`FIRST`, `PREV`, `NEXT`, `LAST`) from controllers with one call |
 | ♻️ **Conditional caching** | `ETag` and `Last-Modified` validators with automatic `304 Not Modified` responses |
-| 🌐 **CORS & security headers** | CORS headers out of the box, recommended security headers as a constant |
+| 🌐 **CORS & security headers** | Configurable CORS headers, recommended security headers as a constant |
 | 🔌 **Framework ready** | Runs standalone or with an environment of the Hydrogen framework as controller context |
 | 📡 **Client** | cURL based client with `GET`, `POST`, `PUT`, `DELETE`, Basic auth, custom headers and logging |
 
@@ -163,8 +163,9 @@ flowchart TD
     Request[Incoming request] --> Observer[ResponseObserverMiddleware]
     Observer --> Errors[ErrorHandlingMiddleware]
     Errors --> Custom[Custom middleware<br/>in registration order]
-    Custom --> Unrouted[UnroutedAccessCheckMiddleware<br/>checks 404, 405 and OPTIONS afterwards]
-    Unrouted --> Preparation[Request preparation]
+    Custom --> Unrouted[UnroutedAccessCheckMiddleware<br/>checks 404, 405, 501 and OPTIONS afterwards]
+    Unrouted --> Method[MethodSupportMiddleware<br/>501 for unknown methods]
+    Method --> Preparation[Request preparation]
     Preparation --> Options{Automatic OPTIONS response?}
     Options -- yes --> OptionsResponse[Prepare OPTIONS response]
     Options -- no --> Routing[Resolve route]
@@ -226,7 +227,12 @@ Extending `CeusMedia\REST\Server\Controller` gives access to it via `$this->reso
 | `NULL` | `204 No Content`, unless the controller set another status |
 | throws `OutOfRangeException` | `404 Not Found` with its message |
 | throws exception with code `4xx` | that status with its message (not for exceptions of installed packages, see [Error handling](#error-handling)) |
+| throws `NotFound` | `404 Not Found` with its message |
+| throws `Access` | `403 Forbidden` with its message |
+| throws `Validation` | `422 Unprocessable Entity` with its message and errors as `fields` |
 | throws anything else | `500 Internal Server Error`, generic message, details logged |
+
+`NotFound`, `Access` and `Validation` are exceptions of CeusMedia/Common (`CeusMedia\Common\Exception\…`). A code `4xx` or `5xx` takes precedence, e.g. `new Access( 'Please log in', 401 )`. Thrown within an installed package without such a code, they are internal errors (`500`).
 
 Controllers extending `CeusMedia\REST\Server\Controller` can set a status and headers before returning:
 
@@ -276,7 +282,7 @@ public function create(): array
 
 `getJsonBody()` accepts `application/json` and structured `application/*+json` media types, including parameters such as `charset=utf-8`; malformed JSON, a missing required body, and unsupported media types produce `400`, `400`, and `415` respectively. Pass `FALSE` to allow an empty body. The top-level JSON value must be an object or array. Supported validation rules are `required`, `type` (`string`, `integer`, `number`, `boolean`, `array`, or `email`), `min`, `max`, and strict `values`; `min`/`max` measure numeric values, Unicode string length, or array item count. `required` rejects missing, `null`, blank-string, and empty-array values; missing or `null` optional fields are ignored. Invalid fields throw `ValidationException` and return `422` with stable field messages:
 
-The exception class is `CeusMedia\REST\Server\Validation\ValidationException`.
+The exception class is `CeusMedia\REST\Server\Validation\ValidationException`, derived from `CeusMedia\Common\Exception\Validation`.
 
 ```json
 {"error":{"status":422,"message":"Validation failed","fields":{"name":["This field is required."]}}}
@@ -318,7 +324,7 @@ $server	= new Server( [
 
 If no enabled format is acceptable, the server answers `406 Not Acceptable` – before the controller is called.
 
-A format can also be requested by extension: `/users.json`, `/users.html`, `/users.php` resolve the route `/users`
+A format can also be requested by extension: `/users.json`, `/users.html`, `/users.php`, `/users.xml` resolve the route `/users`
 and answer in this format, regardless of `Accept` header and `forceMimeType`.
 Paths matching a route by themselves (e.g. a route `/files/report.json`) are not affected.
 
@@ -337,6 +343,13 @@ Objects of `CeusMedia\Common\UI\HTML\Tag` are sent as HTML, too. Other formats s
 
 In formats JSON, PHP and XML, objects returned by a controller are sent with their public properties or the result of `jsonSerialize()` only. In format PHP they arrive as arrays, not as instances of their class.
 
+Format XML wraps data in the element `response`. Keys become elements; entries of lists and keys being no valid element names become `item`, the latter with attribute `key`. `NULL` is sent as `xsi:nil="true"`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<response xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><users><item><name>Eve</name><mail xsi:nil="true"/></item></users></response>
+```
+
 Own formats implement `Server\Format\FormatInterface` and are enabled with their fully qualified class name (starting with `\`).
 
 ### Options
@@ -347,10 +360,20 @@ Own formats implement `Server\Format\FormatInterface` and are enabled with their
 | `defaultMimeType` | `application/json` | Format for `Accept: */*` and requests without `Accept` header |
 | `formats` | HTML, JSON, PHP | Enabled response formats |
 | `routesFile` / `routesFolder` | `NULL` | Load routes from JSON file / folder |
-| `accessControl` | `allowOrigin: *`, … | CORS headers `Access-Control-Allow-Origin/-Methods/-Headers` |
+| `accessControl` | no origin | CORS headers, see below |
 | `responseHeaders` | `[]` | Headers for every response, e.g. `Server::SECURE_RESPONSE_HEADERS` |
 | `exposeErrors` | `FALSE` | Show messages of internal errors (5xx) and of installed packages – **development only** |
 | `classContext` | `Server\Context` | Context class handed to controllers, e.g. a Hydrogen environment |
+
+**CORS:** By default, browsers do not let scripts of other websites read responses. Allow origins by option `accessControl`:
+
+```php
+$server	= new Server( ['accessControl' => [
+	'allowOrigin'	=> ['https://app.example.org', 'https://admin.example.org'],
+] ] );
+```
+
+`allowOrigin` is an origin, a list of origins or `*`. Use `*` for public data only: any website can then read whatever a visitor's browser can reach without login, e.g. an API within a company network. `allowMethods` (default `GET,POST,PUT,PATCH,DELETE,OPTIONS`) and `allowHeaders` (default `authorization,content-type`) are strings or lists, too. CORS is no access protection: requests are still executed, see [Access checks](#access-checks).
 
 `Server::SECURE_RESPONSE_HEADERS` contains recommended values for APIs with personal data:
 `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`.
@@ -402,7 +425,7 @@ $server->handleRequest();
 ```
 
 For Redis-backed rate limits, use `AccessCheck\RedisRateLimitCache` (requires `ceus-media/cache` and the PHP Redis extension).
-Its Lua-backed increment and TTL update are atomic across workers and hosts; other PSR-16 caches use a local file lock.
+Its Lua-backed increment and TTL update are atomic across workers and hosts; other PSR-16 caches use a local file lock, shared by all processes of the same system user. If locking is not possible, requests are still counted and a warning is logged, but concurrent requests may exceed the limit.
 ```php
 $rateLimitCache = new AccessCheck\RedisRateLimitCache( 'localhost:6379', 'rest@0' );
 $server->addAccessCheck( new AccessCheck\RateLimit( $rateLimitCache, ['api' => [600, 60]], 'api' ) );
@@ -426,10 +449,12 @@ Routes declare roles and meta information:
 | `FailureLimit` | Failed requests (default `401`, `403`) per client IP and group – slows down brute force | `429` + `Retry-After` |
 | `RouteAccess` | Roles of the route against roles from your `AuthenticatorInterface`; meta `public` opens a route | `401` / `403` |
 
-`FailureLimit` needs an atomic store to be safe: `RedisFailureStore` takes a connected `\Redis` client (PHP extension `redis`) and optionally a key prefix. Requests in progress count until their status is known, so concurrent requests cannot exceed the limit; therefore, more simultaneous requests of one IP than the limit allows are denied with `429` and `Retry-After: 1`, even if they would succeed. If a request dies by a fatal error, its attempt stays counted until the period is over. If Redis is not available, requests are answered with `500`.
-A PSR-16 cache is accepted, too – even one using Redis –, but **does not stop concurrent attacks**, since failures are counted after the request. For other storages, implement `AccessCheck\FailureStoreInterface`.
+`RateLimit` and `FailureLimit` identify IPv6 clients by their `/64` network, since a client usually owns all addresses in it. Clients can have larger networks, too: for a stricter limit set the argument `ipv6PrefixLength`, e.g. `56` or `48`, but then more clients share a counter. IPv4 clients connected by a translator (NAT64) are identified by their IPv4 address, if it uses the well-known prefix `64:ff9b::/96`. Behind a translator with another prefix, set `ipv6PrefixLength` to `128`.
 
-Requests without route – unknown paths (`404`), methods not allowed (`405`) and automatic `OPTIONS` responses – are checked only by access checks implementing `Server\AccessCheck\UnroutedAccessCheckInterface`, like `RateLimit`.
+`FailureLimit` needs an atomic store to be safe: `RedisFailureStore` takes a connected `\Redis` client (PHP extension `redis`) and optionally a key prefix. Requests in progress count until their status is known, so concurrent requests cannot exceed the limit; therefore, more simultaneous requests of one IP than the limit allows are denied with `429` and `Retry-After: 1`, even if they would succeed. If a request dies by a fatal error, its attempt stays counted until the period is over. If Redis is not available, requests are answered with `500`.
+A PSR-16 cache is accepted, too – even one using Redis –, but **does not stop concurrent attacks**, since failures are counted after the request. This applies to `RedisRateLimitCache`, too, which is made for `RateLimit` only; a warning is logged if it is used here. For other storages, implement `AccessCheck\FailureStoreInterface`.
+
+Requests without route – unknown paths (`404`), methods not allowed (`405`), unknown methods (`501`) and automatic `OPTIONS` responses – are checked only by access checks implementing `Server\AccessCheck\UnroutedAccessCheckInterface`, like `RateLimit`.
 There, they have the limit of the default group with an own counter, so CORS preflights do not use up the limit of the actual requests. Set another group by the argument `unroutedGroup`; without both, they are not limited.
 
 `$authenticator` is your implementation of `Server\AccessCheck\AuthenticatorInterface`:
@@ -480,7 +505,9 @@ Errors and denied requests are answered in the negotiated format with the same s
 ```
 
 - Internal errors (5xx) show a generic message; details go to the log. Use `exposeErrors` during development.
-- Client errors (4xx) show the message of the exception, if it was created by your application. Exceptions created within Composer's `vendor` folder keep their status, but show a generic message and are logged, since they may contain internal details like URLs of other services. If a package of yours has messages for clients, let its exceptions implement `Server\Response\PublicMessageInterface`. Mind that messages you copy into own exceptions are shown.
+- Unknown HTTP methods like `PROPFIND` are answered with `501 Not Implemented` and are not logged.
+- Client errors (4xx) show the message of the exception, if it was created by your application. Exceptions created within Composer's `vendor` folder, within packages linked from there (repositories of type `path`) or by `CeusMedia\REST\Client` keep their status, but show a generic message and are logged, since they may contain internal details like URLs of other services. If a package of yours has messages for clients, let its exceptions implement `Server\Response\PublicMessageInterface`. Mind that messages you copy into own exceptions are shown.
+- Description and suggestion of exceptions of CeusMedia/Common (`setDescription()`, `setSuggestion()`) are logged with the exception, but never sent to clients.
 - Notices, warnings and deprecations are logged and do not stop the request.
 - Fatal errors are caught on shutdown and answered with `500`.
 - Cache headers set by a controller are dropped if it throws, since they are meant for its result. Those of option `responseHeaders` are kept.

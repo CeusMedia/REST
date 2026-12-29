@@ -31,6 +31,8 @@ namespace CeusMedia\REST\Server\Internal;
 
 use CeusMedia\Common\ADT\Collection\Dictionary;
 use CeusMedia\Common\Alg\Obj\Factory as ObjectFactory;
+use CeusMedia\Common\Net\HTTP\Method as HttpMethod;
+use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
 use CeusMedia\REST\Server\Format\FormatInterface;
 use CeusMedia\REST\Server\Response\ResponseHeaderConfigurator;
@@ -60,14 +62,14 @@ class ServerInitializer
 	 */
 	public function initialize(
 		Dictionary $options,
+		HttpRequest $request,
 		HttpResponse $response,
 		Router $router,
 		ResponseHeaderConfigurator $responseHeaderConfigurator
 	): array {
 		/** @var array<string,string> $responseHeaders */
 		$responseHeaders	= (array) $options->get( 'responseHeaders', [] );
-		/** @var array $fields */
-		$fields				= $options->get( 'accessControl' );
+		$accessControl		= $options->get( 'accessControl' );
 		/** @var ?string $routesFile */
 		$routesFile	= $options->get( 'routesFile' );
 		/** @var ?string $routesFolder */
@@ -75,9 +77,11 @@ class ServerInitializer
 		/** @var array<string,bool> $configuredFormats */
 		$configuredFormats	= $options->get( 'formats' );
 		$responseHeaderConfigurator->configure(
+			request: $request,
 			response: $response,
 			responseHeaders: $responseHeaders,
-			accessControl: new Dictionary( $fields )
+			//  NULL or FALSE: no CORS headers
+			accessControl: is_array( $accessControl ) ? $accessControl : []
 		);
 		$this->configureRouterSources( $router, $routesFile, $routesFolder );
 		return $this->createFormats( $configuredFormats );
@@ -96,14 +100,25 @@ class ServerInitializer
 
 	/**
 	 *	Creates the configured request context.
+	 *	The request rejects unknown HTTP methods by an exception, before there is a server to answer it.
+	 *	So they are accepted here, and answered by MethodSupportMiddleware.
 	 *	@param string $contextClassName
 	 *	@return object
 	 *	@throws ReflectionException
 	 */
 	public function createContext( string $contextClassName ): object
 	{
-		/** @var object $context */
-		$context	= ObjectFactory::createObject( $contextClassName );
+		$supportedMethods	= HttpMethod::$methods;
+		$method				= getenv( 'REQUEST_METHOD' );
+		if( FALSE !== $method && '' !== $method )
+			HttpMethod::$methods[]	= strtoupper( $method );
+		try{
+			/** @var object $context */
+			$context	= ObjectFactory::createObject( $contextClassName );
+		}
+		finally{
+			HttpMethod::$methods	= $supportedMethods;
+		}
 		return $context;
 	}
 

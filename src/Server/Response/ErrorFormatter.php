@@ -29,6 +29,8 @@ declare(strict_types=1);
 
 namespace CeusMedia\REST\Server\Response;
 
+use CeusMedia\Common\Exception\Validation as CommonValidationException;
+use CeusMedia\REST\Server\Internal\ExceptionOrigin;
 use CeusMedia\REST\Server\Validation\ValidationException;
 use Throwable;
 
@@ -65,6 +67,10 @@ class ErrorFormatter implements ErrorFormatterInterface
 			'message'	=> $this->getMessage( $status, $message ),
 		];
 		if( $exception instanceof ValidationException )
+			$error['fields']	= $exception->getErrors();
+		//  like the message: neither fields of internal errors nor those of installed packages
+		else if( $exception instanceof CommonValidationException && [] !== $exception->getErrors()
+			&& $status < 500 && ExceptionOrigin::hasPublicMessage( $exception ) )
 			$error['fields']	= $exception->getErrors();
 		return ['error' => $error];
 	}

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use CeusMedia\Cache\Adapter\Memory as MemoryCache;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use CeusMedia\REST\Server\AccessCheck\AtomicIncrementCacheInterface;
 use CeusMedia\REST\Server\AccessCheck\FailureLimit;
 use CeusMedia\REST\Server\AccessCheck\FailureStoreInterface;
 use CeusMedia\Router\Route;
@@ -100,6 +101,45 @@ class FailureLimitTest extends TestCase
 		$check	= new FailureLimit( $store, ['auth' => [2, 60]] );
 		$check->observeResponse( $this->requestFrom( '198.51.100.1' ), $this->route( 'auth' ), 403 );
 		self::assertSame( [0, 1], [$store->open, $store->failures] );
+	}
+
+	public function testIpv6ClientsAreCountedByNetwork(): void
+	{
+		$check	= $this->createCheck( ['auth' => [2, 60]] );
+		$route	= $this->route( 'auth' );
+		$check->observeResponse( $this->requestFrom( '2001:db8:1:1::1' ), $route, 401 );
+		$check->observeResponse( $this->requestFrom( '2001:db8:1:1:ffff::2' ), $route, 401 );
+		self::assertSame( 429, $check->check( $this->requestFrom( '2001:db8:1:1::3' ), $route )->getStatus() );
+		self::assertTrue( $check->check( $this->requestFrom( '2001:db8:1:2::1' ), $route )->isAllowed(), 'other network' );
+	}
+
+	public function testWarnsAboutCacheMadeForRateLimit(): void
+	{
+		$rateLimitCache	= new class( NULL ) extends MemoryCache implements AtomicIncrementCacheInterface {
+			public function increment( string $key, int $ttl ): int
+			{
+				return 1;
+			}
+		};
+		$request	= $this->requestFrom( '198.51.100.1' );
+		$logFile	= (string) tempnam( sys_get_temp_dir(), 'rest-failure-limit-' );
+		$errorLog	= ini_set( 'error_log', $logFile );
+		try{
+			foreach( [$this->createStore(), new MemoryCache( NULL )] as $store )
+				( new FailureLimit( $store, ['auth' => [1, 60]] ) )->check( $request, $this->route( 'auth' ) );
+			$check	= new FailureLimit( $rateLimitCache, ['auth' => [1, 60]] );
+			$check->check( $request, new Route( '/data', 'GET' ) );
+			self::assertSame( '', file_get_contents( $logFile ), 'other stores and routes without limit' );
+
+			self::assertTrue( $check->check( $request, $this->route( 'auth' ) )->isAllowed() );
+			self::assertStringContainsString( 'use RedisFailureStore', (string) file_get_contents( $logFile ) );
+			$check->observeResponse( $request, $this->route( 'auth' ), 401 );
+			self::assertSame( 429, $check->check( $request, $this->route( 'auth' ) )->getStatus(), 'still limited' );
+		}
+		finally{
+			ini_set( 'error_log', (string) $errorLog );
+			unlink( $logFile );
+		}
 	}
 
 	public function testRejectsInvalidConfig(): void

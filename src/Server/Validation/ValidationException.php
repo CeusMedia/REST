@@ -28,20 +28,46 @@ declare(strict_types=1);
  */
 namespace CeusMedia\REST\Server\Validation;
 
+use CeusMedia\Common\Exception\Validation as CommonValidationException;
+use CeusMedia\Common\Exception\Traits\Descriptive as DescriptiveTrait;
+use CeusMedia\Common\Exception\Traits\Jsonable as JsonableTrait;
 use CeusMedia\REST\Server\Response\PublicMessageInterface;
-use RuntimeException;
+use Throwable;
 
 /**
  *	Carries field-level input validation errors for an HTTP 422 response.
  */
-class ValidationException extends RuntimeException implements PublicMessageInterface
+class ValidationException extends CommonValidationException implements PublicMessageInterface
 {
+	//  used again, since views and getJson() of CeusMedia/Common do not look for traits of parent classes
+	use DescriptiveTrait;
+	use JsonableTrait;
+
 	/**
-	 *	@param	array<string,list<string>>	$errors
+	 *	@param	array<string,list<string>>	$errors		Messages by field
 	 */
-	public function __construct( private readonly array $errors, string $message = 'Validation failed' )
+	public function __construct( array $errors, string $message = 'Validation failed', ?Throwable $previous = NULL )
 	{
-		parent::__construct( $message, 422 );
+		parent::__construct( $message, 422, $previous, $errors );
+	}
+
+	/**
+	 *	Overridden, since the constructor has other arguments than the one of the parent class.
+	 *	Derived classes with other constructor arguments need to override this method, too.
+	 *	Set errors by setErrors().
+	 *	@param	int		$code		HTTP status, default: 422
+	 */
+	public static function create( string $message = 'Validation failed', int $code = 0, ?Throwable $previous = NULL ): static
+	{
+		$class		= static::class;
+		$exception	= new $class( [], $message, $previous );
+		if( 0 !== $code )
+			$exception->setCode( $code );
+		//  name the caller as origin, not this method
+		$caller				= $exception->getTrace()[0] ?? [];
+		$exception->file	= $caller['file'] ?? $exception->file;
+		$exception->line	= $caller['line'] ?? $exception->line;
+		return $exception;
 	}
 
 	/**
@@ -49,6 +75,8 @@ class ValidationException extends RuntimeException implements PublicMessageInter
 	 */
 	public function getErrors(): array
 	{
-		return $this->errors;
+		/** @var array<string,list<string>> $errors */
+		$errors	= $this->errors;
+		return $errors;
 	}
 }

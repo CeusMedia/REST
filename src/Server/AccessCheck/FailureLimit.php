@@ -30,6 +30,7 @@ declare(strict_types=1);
 namespace CeusMedia\REST\Server\AccessCheck;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use CeusMedia\REST\Server\Internal\ClientIdentifier;
 use CeusMedia\Router\Log;
 use CeusMedia\Router\Route;
 use Closure;
@@ -44,7 +45,7 @@ use WeakMap;
  *	reached, requests of the group are denied with 429 and Retry-After until the period after the first
  *	counted failure is over. Successful requests do not reset the counter, so a valid account cannot be used
  *	to clear the failures of an attack.
- *	The client IP respects trusted proxies.
+ *	The client IP respects trusted proxies. IPv6 clients are identified by their /64 network.
  *	Use a FailureStoreInterface, e.g. RedisFailureStore, to protect against attacks: requests in progress count
  *	until their status is known, so concurrent requests cannot exceed the limit.
  *	Any PSR-16 cache can be used instead, but it has no atomic increment: failures are counted after the request only,
@@ -67,6 +68,8 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 	/** @var Closure(): int */
 	protected Closure $clock;
 
+	private ClientIdentifier $clientIdentifier;
+
 	/** @var WeakMap<HttpRequest,array<string,string>> Tokens of open attempts by key */
 	private WeakMap $tokens;
 
@@ -76,6 +79,7 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 	 *	@param	array<int,int>							$failureStatuses	Response statuses counted as failure
 	 *	@param	string									$metaKey			Route meta key of the group
 	 *	@param	(callable(): int)|NULL					$clock				Returns the current Unix time (tests)
+	 *	@param	int										$ipv6PrefixLength	IPv6 addresses with the same leading bits are one client
 	 */
 	public function __construct(
 		protected CacheInterface|FailureStoreInterface $cache,
@@ -83,8 +87,10 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 		protected array $failureStatuses = [401, 403],
 		protected string $metaKey = 'failureLimit',
 		?callable $clock = NULL,
+		int $ipv6PrefixLength = 64,
 	)
 	{
+		$this->clientIdentifier	= new ClientIdentifier( $ipv6PrefixLength );
 		foreach( $limits as $group => $limit ){
 			$count	= $limit['limit'] ?? $limit[0] ?? 0;
 			$period	= $limit['period'] ?? $limit[1] ?? 0;
@@ -110,6 +116,8 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 			$this->tokens[$request]	= [$key => $result] + ( $this->tokens[$request] ?? [] );
 			return AccessResult::allow();
 		}
+		if( $cache instanceof AtomicIncrementCacheInterface )
+			$this->warnAboutRateLimitCache( $cache );
 		$now	= ( $this->clock )();
 		[$count, $until]	= $this->read( $cache, $key, $now );
 		if( $count >= $this->limits[$group]['limit'] )
@@ -144,6 +152,17 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 
 	/*  --  PROTECTED  --  */
 
+	/**
+	 *	Caches for RateLimit, e.g. RedisRateLimitCache, look safe for concurrent requests, but are not so here:
+	 *	an atomic increment does not help, since failures are known after the request only.
+	 */
+	private function warnAboutRateLimitCache( CacheInterface $cache ): void
+	{
+		$message	= 'FailureLimit: '.get_debug_type( $cache ).' is made for RateLimit and does not stop concurrent attempts here, use RedisFailureStore instead';
+		Log::warn( $message );
+		error_log( $message );
+	}
+
 	protected function deny( int $seconds ): AccessResult
 	{
 		return AccessResult::deny( 429, 'Too Many Failed Attempts', ['Retry-After' => (string) max( 1, $seconds )] );
@@ -163,8 +182,7 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 
 	protected function getKey( string $group, HttpRequest $request ): string
 	{
-		$ip		= '' !== $request->getIp() ? $request->getIp() : 'unknown';
-		return 'rest.failureLimit.'.$group.'.'.hash( 'sha256', $ip );
+		return 'rest.failureLimit.'.$group.'.'.hash( 'sha256', $this->clientIdentifier->identify( $request ) );
 	}
 
 	/**
