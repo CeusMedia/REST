@@ -80,10 +80,12 @@ class Server
 			'PHP'		=> TRUE,
 			'XML'		=> FALSE,
 		],
+		//  CORS: origins of websites whose scripts may read responses, none by default
 		'accessControl'	=> [
-			'allowOrigin'	=> '*',
-			'allowMethods'	=> 'GET,POST,PUT,DELETE,OPTIONS',
-			'allowHeaders'	=> 'authorization',
+			//  origin, list of origins or '*' for all websites
+			'allowOrigin'	=> NULL,
+			'allowMethods'	=> 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+			'allowHeaders'	=> 'authorization,content-type',
 		],
 		//  show messages of internal errors (5xx) to clients – development only
 		'exposeErrors'	=> FALSE,
@@ -159,6 +161,7 @@ class Server
 		$this->context		= $context;
 		$formats		= $initializer->initialize(
 			options: $this->options,
+			request: $this->getRequest(),
 			response: $this->getResponse(),
 			router: $this->getRouter(),
 			responseHeaderConfigurator: $responseHeaderConfigurator

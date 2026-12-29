@@ -107,6 +107,7 @@ class ClientTest extends TestCase
 		}
 		catch( RequestException $e ){
 			self::assertSame( CURLE_OPERATION_TIMEDOUT, $e->getCode() );
+			self::assertStringEndsWith( '/slow', $e->getResource() );
 		}
 
 		//  the test server handles one request at a time, so wait for the end of the slow one

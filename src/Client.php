@@ -289,7 +289,7 @@ class Client
 		Log::debug( 'handleRequest: curl info: ', $info );
 
 		if( $error > 0 )
-			throw new Client\RequestException( curl_error( $this->handler ), $error );
+			throw new Client\RequestException( curl_error( $this->handler ), $error, NULL, $info['url'] );
 
 		if( $info['http_code'] >= 400 )
 			throw new Client\ResponseException( $body, $info['http_code'] );

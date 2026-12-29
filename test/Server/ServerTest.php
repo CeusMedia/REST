@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use CeusMedia\Common\Net\HTTP\Header\Field as HeaderField;
+use CeusMedia\Common\Net\HTTP\Method as HttpMethod;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\REST\Server;
 use CeusMedia\REST\Server\AccessCheck\AccessCheckInterface;
@@ -578,13 +579,42 @@ class ServerTest extends TestCase
 		self::assertSame( 'nosniff', $headers['x-content-type-options'] ?? NULL );
 	}
 
+	public function testUnknownMethodIsNotImplementedAndNotLogged(): void
+	{
+		$methods	= HttpMethod::$methods;
+		$logFile	= (string) tempnam( sys_get_temp_dir(), 'rest-method-' );
+		$errorLog	= ini_set( 'error_log', $logFile );
+		try{
+			foreach( ['/errors/ok', '/unknown'] as $path ){
+				[$status, $body]	= $this->call( 'ok', path: $path, method: 'PROPFIND' );
+				self::assertSame( 501, $status );
+				self::assertSame( ['error' => ['status' => 501, 'message' => 'Not Implemented']], json_decode( $body, TRUE ) );
+			}
+			self::assertSame( '', file_get_contents( $logFile ) );
+		}
+		finally{
+			ini_set( 'error_log', (string) $errorLog );
+			unlink( $logFile );
+		}
+		self::assertSame( $methods, HttpMethod::$methods, 'supported methods are not changed permanently' );
+	}
+
+	public function testCorsIsDisabledByDefaultAndByEmptySettings(): void
+	{
+		foreach( [[], ['accessControl' => NULL], ['accessControl' => FALSE], ['accessControl' => ['allowOrigin' => NULL]], ['accessControl' => ['allowOrigin' => FALSE]], ['accessControl' => ['allowOrigin' => '']]] as $options ){
+			[$status, , $headers]	= $this->call( 'ok', $options );
+			self::assertSame( 200, $status );
+			self::assertSame( [], array_filter( array_keys( $headers ), static fn( string $name ): bool => str_starts_with( $name, 'access-control-' ) ) );
+		}
+	}
+
 	public function testConfiguredResponseHeadersAndCorsHeaders(): void
 	{
-		[, , $headers]	= $this->call( 'ok', ['responseHeaders' => ['X-Request-Policy' => 'safe']] );
+		[, , $headers]	= $this->call( 'ok', ['responseHeaders' => ['X-Request-Policy' => 'safe'], 'accessControl' => ['allowOrigin' => '*']] );
 		self::assertSame( 'safe', $headers['x-request-policy'] ?? NULL );
 		self::assertSame( '*', $headers['access-control-allow-origin'] ?? NULL );
-		self::assertSame( 'GET,POST,PUT,DELETE,OPTIONS', $headers['access-control-allow-methods'] ?? NULL );
-		self::assertSame( 'authorization', $headers['access-control-allow-headers'] ?? NULL );
+		self::assertSame( 'GET,POST,PUT,PATCH,DELETE,OPTIONS', $headers['access-control-allow-methods'] ?? NULL );
+		self::assertSame( 'authorization,content-type', $headers['access-control-allow-headers'] ?? NULL );
 	}
 
 	public function testErrorFormatterWithMessagesByStatus(): void
@@ -602,7 +632,7 @@ class ServerTest extends TestCase
 
 	public function testRateLimitCoversRequestsWithoutRoute(): void
 	{
-		foreach( [[404, 'GET', '/unknown'], [405, 'DELETE', '/errors/ok'], [204, 'OPTIONS', '/errors/ok']] as [$expected, $method, $path] ){
+		foreach( [[404, 'GET', '/unknown'], [405, 'DELETE', '/errors/ok'], [204, 'OPTIONS', '/errors/ok'], [501, 'PROPFIND', '/errors/ok']] as [$expected, $method, $path] ){
 			$check	= new RateLimit( new MemoryCache( NULL ), ['api' => [2, 3600]], 'api', 'rateLimit', static fn(): int => 1_000_000_040 );
 			$setup	= static function( Server $server ) use ( $check ): void {
 				$server->addAccessCheck( $check );

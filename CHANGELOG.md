@@ -13,15 +13,27 @@
   - Client: limit connecting to 10 seconds and a whole request to 60 seconds by default (was: 300 seconds and unlimited), so a hanging server does not block the process. Override with `CURLOPT_CONNECTTIMEOUT` and `CURLOPT_TIMEOUT` (`0` for no limit), e.g. for long-running requests.
 
 - Features
+  - Derive own exceptions from those of CeusMedia/Common: `AccessDeniedException` from `Access`, `ValidationException` from `Validation`, `Client\RequestException` from `IO` (with the URL as resource) and `Client\ResponseException` from `Runtime`. All are still a `RuntimeException`, but are now caught by handlers of the Common classes, too.
+  - Log description and suggestion of exceptions of CeusMedia/Common, including previous exceptions. They are not sent to clients.
+  - Answer exceptions `NotFound`, `Access` and `Validation` of CeusMedia/Common with `404`, `403` and `422` (was: `500`), if thrown by the application without an HTTP status as code. Errors of `Validation` are sent as `fields`.
+  - Option `accessControl.allowOrigin` accepts a list of origins. `PATCH` and header `Content-Type` are allowed by default, so browsers can send JSON from allowed origins.
   - Add `AccessCheck\RedisRateLimitCache` for atomic Redis rate-limit counter increments across workers and hosts.
 
 - Fixes
+  - Format `XML` sends XML as `application/xml` (was: serialized PHP as `application/xhtml+xml`). It is not used for `Accept: application/xhtml+xml` anymore. **Action needed**, if clients unserialize these responses: use format `PHP` instead.
+  - Answer unknown HTTP methods, e.g. `PROPFIND`, with `501 Not Implemented` in the negotiated format (was: `500` by a fatal error for each such request, filling the log). `AccessCheck\RateLimit` counts these requests, too.
+  - Setting `accessControl` or `accessControl.allowOrigin` to `NULL` or `FALSE` disables CORS headers (was: `500` for every request).
   - Answer exceptions whose code is no HTTP status, e.g. `PDOException` with SQLSTATE `42S02`, by a regular `500` and log the actual error (was: treated as status, ending in a fatal error which concealed the cause and skipped response observers).
   - Log exceptions completely, if their class name or message contains a null byte, e.g. those of anonymous classes.
+  - `AccessCheck\RateLimit`: use an own folder for lock files per system user. Before, applications of a second user on the same host answered all limited requests with `500`. Requests are counted without lock and a warning is logged, if locking is not possible.
 
 - Security
+  - Do not send error responses of other services to clients, if a controller requests them by `CeusMedia\REST\Client` and does not catch the `ResponseException`. The status is kept, the response is logged.
+  - `AccessCheck\FailureLimit` logs a warning if used with a cache made for `RateLimit`, e.g. `RedisRateLimitCache`, since it does not stop concurrent attempts there. Use `RedisFailureStore` instead.
+  - Do not allow scripts of all websites to read responses by default: `accessControl.allowOrigin` is not set anymore (was: `*`). **Action needed**, if browsers use the API from another origin: set the allowed origins, e.g. `'accessControl' => ['allowOrigin' => ['https://app.example.org']]`.
+  - `AccessCheck\RateLimit` and `AccessCheck\FailureLimit` count IPv6 clients by `/64` network instead of single address, since clients could avoid the limits by using a new address for each request. Set another size by the new argument `ipv6PrefixLength`. IPv4 clients behind a NAT64 translator (`64:ff9b::/96`) are counted by their IPv4 address.
   - `AccessCheck\FailureLimit` accepts an atomic store, so concurrent requests cannot exceed the limit anymore. Use the new `AccessCheck\RedisFailureStore` (PHP extension `redis`) or implement `AccessCheck\FailureStoreInterface`. **Action needed:** with a PSR-16 cache, any number of concurrent requests still passes the limit.
-  - Do not send messages of exceptions with code `4xx` and of `OutOfRangeException` to clients, if created within an installed package (Composer's `vendor` folder), since they may contain internal details. The status is kept, the message is generic and the exception is logged. Exceptions of packages can implement `Server\Response\PublicMessageInterface` to have their message shown.
+  - Do not send messages of exceptions with code `4xx` and of `OutOfRangeException` to clients, if created within an installed package (Composer's `vendor` folder, including packages linked from there), since they may contain internal details. The status is kept, the message is generic and the exception is logged. Exceptions of packages can implement `Server\Response\PublicMessageInterface` to have their message shown. This includes exceptions of CeusMedia/Common created by `create()`, which name the entry script as their origin.
   - `AccessCheck\RateLimit` limits requests without route, too: `404`, `405` and automatic `OPTIONS` responses were not limited. They have the limit of the default group, or of the new argument `unroutedGroup`, with an own counter. Own access checks can support such requests by `AccessCheck\UnroutedAccessCheckInterface`.
   - `Controller::validateInput()` returns fields having a rule only (was: the whole input), so clients cannot smuggle in additional fields. Add an empty rule list for fields to be accepted without validation, e.g. `'comment' => []`.
   - Drop cache headers set by a controller (`Cache-Control`, `Expires`, `Pragma`, `ETag`, `Last-Modified`), if it fails by an exception or a fatal error, so errors are not cached publicly by a policy meant for the result. Headers of option `responseHeaders` are kept. To send a cacheable error, set status and headers and return the content instead of throwing.

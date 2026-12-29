@@ -26,7 +26,9 @@
  */
 namespace CeusMedia\REST\Client;
 
-use RuntimeException;
+use CeusMedia\Common\Exception\IO as IoException;
+use CeusMedia\Common\Exception\Traits\Descriptive as DescriptiveTrait;
+use CeusMedia\Common\Exception\Traits\Jsonable as JsonableTrait;
 
 /**
  *	...
@@ -38,6 +40,9 @@ use RuntimeException;
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-class RequestException extends RuntimeException
+class RequestException extends IoException
 {
+	//  used again, since views and getJson() of CeusMedia/Common do not look for traits of parent classes
+	use DescriptiveTrait;
+	use JsonableTrait;
 }

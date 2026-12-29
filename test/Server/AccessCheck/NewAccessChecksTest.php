@@ -80,6 +80,20 @@ class NewAccessChecksTest extends TestCase
 			self::assertTrue( $check->checkUnrouted( $a )->isAllowed(), 'no group: not limited' );
 	}
 
+	public function testIpv6ClientsAreCountedByNetwork(): void
+	{
+		$clock	= static fn(): int => 1_000_000_040;
+		$route	= new Route( '/data', 'GET' );
+		$check	= new RateLimit( new MemoryCache( NULL ), ['api' => [1, 60]], 'api', 'rateLimit', $clock );
+		self::assertTrue( $check->check( $this->requestFrom( '2001:db8:1:1::1' ), $route )->isAllowed() );
+		self::assertSame( 429, $check->check( $this->requestFrom( '2001:db8:1:1::2' ), $route )->getStatus() );
+		self::assertTrue( $check->check( $this->requestFrom( '2001:db8:1:2::1' ), $route )->isAllowed(), 'other network' );
+
+		$check	= new RateLimit( new MemoryCache( NULL ), ['api' => [1, 60]], 'api', 'rateLimit', $clock, NULL, 48 );
+		self::assertTrue( $check->check( $this->requestFrom( '2001:db8:1:1::1' ), $route )->isAllowed() );
+		self::assertSame( 429, $check->check( $this->requestFrom( '2001:db8:1:2::1' ), $route )->getStatus(), 'larger network' );
+	}
+
 	public function testRateLimitRejectsInvalidConfig(): void
 	{
 		$this->expectException( InvalidArgumentException::class );
@@ -117,7 +131,8 @@ class NewAccessChecksTest extends TestCase
 
 		$directory	= sys_get_temp_dir().'/rest-rate-limit-'.bin2hex( random_bytes( 8 ) );
 		$cachePath	= $directory.'/cache/';
-		self::assertTrue( mkdir( $directory, 0700 ) );
+		//  created before, since concurrent workers would fail creating the same folder
+		self::assertTrue( mkdir( $cachePath, 0700, TRUE ) );
 		$workers	= 6;
 		$requests	= 12;
 		$now		= 1_000_000_040;
@@ -167,6 +182,49 @@ class NewAccessChecksTest extends TestCase
 
 		self::assertTrue( $success, 'workers should not fail while reading or writing the cache' );
 		self::assertSame( $workers * $requests, $count, 'concurrent requests must not overwrite each other’s counter updates' );
+	}
+
+	public function testRateLimitCountsWithoutLock(): void
+	{
+		$directory	= sys_get_temp_dir().'/rest-rate-limit-'.bin2hex( random_bytes( 8 ) );
+		mkdir( $directory );
+		mkdir( $directory.'/open' );
+		chmod( $directory.'/open', 0755 );
+		mkdir( $directory.'/private', 0700 );
+		symlink( $directory.'/private', $directory.'/link' );
+		touch( $directory.'/file' );
+		$logFile	= $directory.'/log';
+		$errorLog	= ini_set( 'error_log', $logFile );
+		try{
+			foreach( ['private' => FALSE, 'open' => TRUE, 'link' => TRUE, 'file' => TRUE] as $name => $isWarned ){
+				file_put_contents( $logFile, '' );
+				$check	= new class( $directory.'/'.$name ) extends RateLimit {
+					public function __construct( private readonly string $lockDirectory )
+					{
+						parent::__construct( new MemoryCache( NULL ), ['api' => [1, 60]], 'api', 'rateLimit', static fn(): int => 1_000_000_040 );
+					}
+
+					protected function getLockDirectory(): string
+					{
+						return $this->lockDirectory;
+					}
+				};
+				$request	= $this->requestFrom( '198.51.100.1' );
+				self::assertTrue( $check->check( $request, new Route( '/data', 'GET' ) )->isAllowed(), $name );
+				self::assertSame( 429, $check->check( $request, new Route( '/data', 'GET' ) )->getStatus(), $name );
+				self::assertSame( $isWarned, str_contains( (string) file_get_contents( $logFile ), 'no file lock' ), $name );
+			}
+			self::assertSame( [], glob( $directory.'/open/*' ), 'folder accessible for others is not used' );
+		}
+		finally{
+			ini_set( 'error_log', (string) $errorLog );
+			$lockFiles	= glob( $directory.'/private/*' );
+			foreach( [...( FALSE !== $lockFiles ? $lockFiles : [] ), $directory.'/link', $directory.'/file', $logFile] as $file )
+				unlink( $file );
+			rmdir( $directory.'/private' );
+			rmdir( $directory.'/open' );
+			rmdir( $directory );
+		}
 	}
 
 	public function testOrigin(): void

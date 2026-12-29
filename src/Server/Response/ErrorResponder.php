@@ -28,16 +28,21 @@ declare(strict_types=1);
  */
 namespace CeusMedia\REST\Server\Response;
 
+use CeusMedia\Common\Exception\Access as AccessException;
+use CeusMedia\Common\Exception\NotFound as NotFoundException;
+use CeusMedia\Common\Exception\Runtime as CommonRuntimeException;
+use CeusMedia\Common\Exception\Validation as CommonValidationException;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
 use CeusMedia\Common\Net\HTTP\Status as HttpStatus;
 use CeusMedia\REST\Server\AccessCheck\AccessDeniedException;
 use CeusMedia\REST\Server\Format\FormatInterface;
+use CeusMedia\REST\Server\Internal\ExceptionOrigin;
+use CeusMedia\REST\Server\Pipeline\MethodNotImplementedException;
 use CeusMedia\REST\Server\Request\ContentNegotiator;
 use CeusMedia\Router\Log;
 use CeusMedia\Router\ResolverException;
 use CeusMedia\Router\Route;
-use Composer\Autoload\ClassLoader;
 use OutOfRangeException;
 use Throwable;
 
@@ -156,20 +161,47 @@ class ErrorResponder
 			$response->setStatus( 404 );
 			return 'No content found for this route';
 		}
+		//  no internal error: do not log, otherwise scanners could fill the log
+		if( $exception instanceof MethodNotImplementedException ){
+			$response->setStatus( 501 );
+			return $exception->getMessage();
+		}
 		if( $exception instanceof AccessDeniedException ){
 			$response->setStatus( self::getErrorStatus( $exception ) ?? 403 );
 			foreach( $exception->getHeaders() as $name => $value )
 				$response->addHeaderPair( $name, $value, TRUE );
 			return $exception->getMessage();
 		}
-		$status	= $exception instanceof OutOfRangeException ? 404 : self::getErrorStatus( $exception ) ?? 500;
+		$status	= $exception instanceof OutOfRangeException ? 404 : self::getErrorStatus( $exception ) ?? self::getStatusByType( $exception ) ?? 500;
 		$response->setStatus( $status );
-		if( $status < 500 && self::hasPublicMessage( $exception ) )
+		if( $status < 500 && ExceptionOrigin::hasPublicMessage( $exception ) )
 			return $exception->getMessage();
-		Log::error( 'REST Server: '.get_class( $exception ).': '.$exception->getMessage(), ['file' => $exception->getFile(), 'line' => $exception->getLine()] );
+		$hints		= self::getHints( $exception );
+		$summary	= get_class( $exception ).': '.$exception->getMessage().$hints;
+		Log::error( 'REST Server: '.$summary, ['file' => $exception->getFile(), 'line' => $exception->getLine()] );
 		//  error_log() stops at null bytes, contained in names of anonymous classes and maybe in messages
-		error_log( 'REST Server: '.str_replace( "\0", '\0', (string) $exception ) );
+		//  hints come first, since web servers may cut long entries within the trace
+		error_log( 'REST Server: '.str_replace( "\0", '\0', ( '' !== $hints ? $summary."\n" : '' ).$exception ) );
 		return $exposeErrors ? $exception->getMessage() : HttpStatus::getText( $status < 500 ? $status : 500 );
+	}
+
+	/**
+	 *	Returns description and suggestion of exceptions of CeusMedia/Common, including previous exceptions, for logs only.
+	 *	@return	string		Lines with leading line break, empty if there are none
+	 */
+	private static function getHints( Throwable $exception ): string
+	{
+		$hints	= '';
+		for( $current = $exception; NULL !== $current; $current = $current->getPrevious() ){
+			if( !$current instanceof CommonRuntimeException )
+				continue;
+			$origin	= $current !== $exception ? ' ('.get_class( $current ).')' : '';
+			if( '' !== trim( $current->getDescription() ) )
+				$hints	.= "\nDescription".$origin.': '.trim( $current->getDescription() );
+			if( '' !== trim( $current->getSuggestion() ) )
+				$hints	.= "\nSuggestion".$origin.': '.trim( $current->getSuggestion() );
+		}
+		return $hints;
 	}
 
 	/**
@@ -184,25 +216,19 @@ class ErrorResponder
 	}
 
 	/**
-	 *	Tells whether the message is meant for clients: not if the exception was created within an installed package,
-	 *	e.g. an HTTP client reporting a 404 of an internal service, including its URL.
+	 *	Returns the status for exceptions of CeusMedia/Common without HTTP status as code.
+	 *	Within installed packages these are internal errors, e.g. a missing configuration is no missing resource.
+	 *	@return	int|NULL
 	 */
-	private static function hasPublicMessage( Throwable $exception ): bool
+	private static function getStatusByType( Throwable $exception ): ?int
 	{
-		if( $exception instanceof PublicMessageInterface )
-			return TRUE;
-		$file	= $exception->getFile();
-		//  this library is an installed package itself
-		if( str_starts_with( $file, dirname( __DIR__, 2 ).DIRECTORY_SEPARATOR ) )
-			return TRUE;
-		if( !class_exists( ClassLoader::class, FALSE ) )
-			return TRUE;
-		foreach( array_keys( ClassLoader::getRegisteredLoaders() ) as $vendorPath ){
-			$realPath	= realpath( $vendorPath );
-			if( FALSE !== $realPath && str_starts_with( $file, $realPath.DIRECTORY_SEPARATOR ) )
-				return FALSE;
-		}
-		return TRUE;
+		$status	= match( TRUE ){
+			$exception instanceof NotFoundException		=> 404,
+			$exception instanceof AccessException		=> 403,
+			$exception instanceof CommonValidationException	=> 422,
+			default										=> NULL,
+		};
+		return NULL !== $status && ExceptionOrigin::hasPublicMessage( $exception ) ? $status : NULL;
 	}
 
 	/**
