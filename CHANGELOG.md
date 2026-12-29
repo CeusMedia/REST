@@ -1,7 +1,7 @@
 
 # Changelog of CeusMedia/REST
 
-## Unreleased (0.6.x)
+## 0.6.1 (2026-12-29)
 
 - System
   - Organize error formatter types under `Server\Response` and remove their previous top-level aliases.

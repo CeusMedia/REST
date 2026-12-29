@@ -1,7 +1,7 @@
 # CeusMedia/REST
 
 ![Branch](https://img.shields.io/badge/Branch-0.6.x-blue?style=flat-square)
-![Release](https://img.shields.io/badge/Release-0.6.0-blue?style=flat-square)
+![Release](https://img.shields.io/badge/Release-0.6.1-blue?style=flat-square)
 ![PHP version](https://img.shields.io/badge/PHP-%5E8.5-blue?style=flat-square&color=777BB4)
 ![PHPStan level](https://img.shields.io/badge/PHPStan_level-max+strict-darkgreen?style=flat-square)
 ![License](https://img.shields.io/badge/License-GPL--3.0+-lightgrey?style=flat-square)
@@ -56,7 +56,7 @@ The client talks to any REST API via cURL and decodes the answer for you.
 composer require ceus-media/rest
 ```
 
-**Requirements:** PHP 8.3+, extensions `curl` and `ctype`.
+**Requirements:** PHP 8.5+, extensions `curl` and `ctype`.
 Dependencies: `ceus-media/common`, `ceus-media/router`, `psr/simple-cache`.
 
 ---
