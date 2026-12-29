@@ -45,7 +45,9 @@ class AccessCheckMiddlewareTest extends TestCase
 		$requestContext	= $this->createRequestContext();
 		$requestContext->route	= new Route( '/users', 'GET' );
 		$accessCheck	= $this->createMock( AccessCheckInterface::class );
-		$accessCheck->method( 'check' )->willReturn( AccessResult::deny( 403, 'Access denied' ) );
+		$accessCheck->expects( self::once() )
+			->method( 'check' )
+			->willReturn( AccessResult::deny( 403, 'Access denied' ) );
 		$runner	= new AccessCheckRunner();
 		$runner->add( $accessCheck );
 		$middleware	= new AccessCheckMiddleware( $runner );

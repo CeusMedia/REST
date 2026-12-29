@@ -35,13 +35,15 @@ use CeusMedia\Router\Route;
 use Closure;
 use InvalidArgumentException;
 use Psr\SimpleCache\CacheInterface;
+use RuntimeException;
 
 /**
  *	Limits requests per client IP and group (fixed time windows). The group comes from the route meta
  *	"rateLimit" (e.g. "auth"), otherwise the default group; routes without group are not limited.
  *	Counters are kept in any PSR-16 cache (e.g. CeusMedia/Cache adapters Memcache, Redis, Folder).
  *	The client IP respects trusted proxies (CeusMedia/Common Request::setTrustedProxies()).
- *	Note: PSR-16 has no atomic increment, so concurrent requests may exceed the limit slightly.
+ *	Caches implementing AtomicIncrementCacheInterface provide native atomic updates; otherwise local PHP
+ *	workers serialize updates with a file lock. Shared caches across hosts need atomic increments or a distributed lock.
  *
  *	Example: new RateLimit( $cache, ['auth' => [10, 60], 'api' => [600, 60]], 'api' )
  *
@@ -99,14 +101,47 @@ class RateLimit implements AccessCheckInterface
 		$window	= intdiv( $now, $period );
 		$ip		= '' !== $request->getIp() ? $request->getIp() : 'unknown';
 		$key	= 'rest.rateLimit.'.$group.'.'.$window.'.'.hash( 'sha256', $ip );
-		$stored	= $this->cache->get( $key, 0 );
-		//  some cache adapters return strings
-		$count	= ( is_int( $stored ) || ( is_string( $stored ) && ctype_digit( $stored ) ) ? (int) $stored : 0 ) + 1;
-		$this->cache->set( $key, $count, $period );
+		$count	= $this->increment( $key, $period );
 		if( $count > $limit ){
 			$retryAfter	= ( $window + 1 ) * $period - $now;
 			return AccessResult::deny( 429, 'Too Many Requests', ['Retry-After' => (string) max( 1, $retryAfter )] );
 		}
 		return AccessResult::allow();
+	}
+
+	protected function increment( string $key, int $period ): int
+	{
+		if( $this->cache instanceof AtomicIncrementCacheInterface )
+			return $this->cache->increment( $key, $period );
+
+		$lockDirectory	= sys_get_temp_dir().'/ceusmedia-rest-rate-limit-locks';
+		if( !is_dir( $lockDirectory ) && !@mkdir( $lockDirectory, 0700 ) && !is_dir( $lockDirectory ) )
+			throw new RuntimeException( 'Unable to create rate limit lock directory' );
+		$permissions	= fileperms( $lockDirectory );
+		if( is_link( $lockDirectory ) || FALSE === $permissions || 0 !== ( $permissions & 0077 ) )
+			throw new RuntimeException( 'Unable to create rate limit lock directory' );
+
+		$lockPath	= $lockDirectory.'/'.substr( hash( 'sha256', $key ), 0, 2 ).'.lock';
+		$lock		= @fopen( $lockPath, 'c' );
+		if( FALSE === $lock )
+			throw new RuntimeException( 'Unable to open rate limit lock file' );
+
+		$locked	= FALSE;
+		try{
+			if( !flock( $lock, LOCK_EX ) )
+				throw new RuntimeException( 'Unable to acquire rate limit lock' );
+			$locked	= TRUE;
+
+			$stored	= $this->cache->get( $key, 0 );
+			//  some cache adapters return strings
+			$count	= ( is_int( $stored ) || ( is_string( $stored ) && ctype_digit( $stored ) ) ? (int) $stored : 0 ) + 1;
+			$this->cache->set( $key, $count, $period );
+			return $count;
+		}
+		finally{
+			if( $locked )
+				flock( $lock, LOCK_UN );
+			fclose( $lock );
+		}
 	}
 }

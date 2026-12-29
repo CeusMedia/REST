@@ -1,6 +1,11 @@
 
 # Changelog of CeusMedia/REST
 
+## Unreleased (0.6.x)
+
+- Features
+  - Add `AccessCheck\RedisRateLimitCache` for atomic Redis rate-limit counter increments across workers and hosts.
+
 ## 0.6.1 (2026-12-29)
 
 - System

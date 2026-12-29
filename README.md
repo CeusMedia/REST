@@ -383,6 +383,13 @@ $server->addAccessCheck( new AccessCheck\RouteAccess( $authenticator, ['user'] )
 $server->handleRequest();
 ```
 
+For Redis-backed rate limits, use `AccessCheck\RedisRateLimitCache` (requires `ceus-media/cache` and the PHP Redis extension).
+Its Lua-backed increment and TTL update are atomic across workers and hosts; other PSR-16 caches use a local file lock.
+```php
+$rateLimitCache = new AccessCheck\RedisRateLimitCache( 'localhost:6379', 'rest@0' );
+$server->addAccessCheck( new AccessCheck\RateLimit( $rateLimitCache, ['api' => [600, 60]], 'api' ) );
+```
+
 Routes declare roles and meta information:
 
 ```json

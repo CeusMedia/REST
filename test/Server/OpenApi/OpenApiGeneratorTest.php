@@ -73,6 +73,7 @@ class OpenApiGeneratorTest extends TestCase
 	public function testWildcardMethodsExpandWithoutCli(): void
 	{
 		$route	= new Route( '/any', '*' );
+		$route->supportedMethods	= ['CLI', 'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 		$document	= OpenApiGenerator::generate( [$route], ['title' => 'Wildcard API', 'version' => '1'] );
 
 		self::assertSame(

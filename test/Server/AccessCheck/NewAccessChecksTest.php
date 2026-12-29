@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
 
+use CeusMedia\Cache\Adapter\Folder as FolderCache;
 use CeusMedia\Cache\Adapter\Memory as MemoryCache;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use CeusMedia\REST\Server\AccessCheck\AtomicIncrementCacheInterface;
 use CeusMedia\REST\Server\AccessCheck\AuthenticatorInterface;
 use CeusMedia\REST\Server\AccessCheck\Origin;
 use CeusMedia\REST\Server\AccessCheck\RateLimit;
@@ -60,6 +62,89 @@ class NewAccessChecksTest extends TestCase
 	{
 		$this->expectException( InvalidArgumentException::class );
 		new RateLimit( new MemoryCache( NULL ), ['auth' => [0, 60]] );
+	}
+
+	public function testRateLimitUsesAtomicIncrementCapability(): void
+	{
+		$cache	= new class( NULL ) extends MemoryCache implements AtomicIncrementCacheInterface {
+			public int $incrementCalls	= 0;
+			public int $incrementTtl	= 0;
+			public int $counter			= 0;
+
+			public function increment( string $key, int $ttl ): int
+			{
+				$this->incrementCalls++;
+				$this->incrementTtl	= $ttl;
+				return ++$this->counter;
+			}
+		};
+		$check	= new RateLimit( $cache, ['api' => [1, 60]], NULL, 'rateLimit', static fn(): int => 1_000_000_040 );
+		$route	= ( new Route( '/limited', 'GET' ) )->setMeta( ['rateLimit' => 'api'] );
+		$request	= $this->requestFrom( '198.51.100.77' );
+
+		self::assertTrue( $check->check( $request, $route )->isAllowed() );
+		self::assertSame( 429, $check->check( $request, $route )->getStatus() );
+		self::assertSame( 2, $cache->incrementCalls );
+		self::assertSame( 60, $cache->incrementTtl );
+	}
+
+	public function testRateLimitCountersAreSafeAcrossProcesses(): void
+	{
+		if( !function_exists( 'pcntl_fork' ) )
+			self::markTestSkipped( 'pcntl is required for this concurrency test' );
+
+		$directory	= sys_get_temp_dir().'/rest-rate-limit-'.bin2hex( random_bytes( 8 ) );
+		$cachePath	= $directory.'/cache/';
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$workers	= 6;
+		$requests	= 12;
+		$now		= 1_000_000_040;
+		$pids		= [];
+
+		for( $worker = 0; $worker < $workers; $worker++ ){
+			$pid	= pcntl_fork();
+			if( -1 === $pid )
+				self::fail( 'Unable to start concurrency test worker' );
+			if( 0 === $pid ){
+				$cache	= new class( $cachePath ) extends FolderCache {
+					public function get( string $key, mixed $default = NULL ): mixed
+					{
+						$value	= parent::get( $key, $default );
+						usleep( 10_000 );
+						return $value;
+					}
+				};
+				$check	= new RateLimit( $cache, ['test' => [$workers * $requests, 60]], NULL, 'rateLimit', static fn(): int => $now );
+				$route	= ( new Route( '/limited', 'GET' ) )->setMeta( ['rateLimit' => 'test'] );
+				$request	= $this->requestFrom( '198.51.100.77' );
+				for( $i = 0; $i < $requests; $i++ )
+					$check->check( $request, $route );
+				exit( 0 );
+			}
+			$pids[]	= $pid;
+		}
+
+		$success	= TRUE;
+		foreach( $pids as $pid ){
+			$status	= 0;
+			$waited	= pcntl_waitpid( $pid, $status );
+			if( $waited !== $pid || !is_int( $status ) || !pcntl_wifexited( $status ) || 0 !== pcntl_wexitstatus( $status ) )
+				$success	= FALSE;
+		}
+
+		$cache	= new FolderCache( $cachePath );
+		$key	= 'rest.rateLimit.test.'.intdiv( $now, 60 ).'.'.hash( 'sha256', '198.51.100.77' );
+		try{
+			$count	= $cache->get( $key, 0 );
+		}
+		finally{
+			$cache->clear();
+			rmdir( $cachePath );
+			rmdir( $directory );
+		}
+
+		self::assertTrue( $success, 'workers should not fail while reading or writing the cache' );
+		self::assertSame( $workers * $requests, $count, 'concurrent requests must not overwrite each other’s counter updates' );
 	}
 
 	public function testOrigin(): void
