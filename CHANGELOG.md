@@ -1,6 +1,34 @@
 
 # Changelog of CeusMedia/REST
 
+## Unreleased (0.6.x)
+
+- System
+  - Determine allowed methods for `404`, `405` and automatic `OPTIONS` responses with one route resolution per HTTP method instead of one per route, avoiding quadratic costs on large route tables.
+  - Resolve format extensions in paths (e.g. `/users.json`) before answering `405`, if another route matches the full path by another method only (e.g. `DELETE /:name`).
+  - Include methods available by format extension in the `Allow` header of `405` and automatic `OPTIONS` responses; `OPTIONS` on paths with format extension (e.g. `/users.json`) is answered automatically, too.
+  - Answer fatal PHP errors in the format requested by the path extension (e.g. `/users.json`) again, instead of the format negotiated by the `Accept` header only.
+  - Send `Vary: Accept` with every response whose format is negotiated by the `Accept` header, including errors and `304`, so caches do not mix up formats of the same URL.
+  - Append the format to the `ETag` set by a controller (e.g. `"v1"` is sent as `"v1-json"`), if the format is negotiated by the `Accept` header, so formats of the same URL do not share a validator. Controllers comparing `If-Match` or `If-None-Match` on their own must consider this suffix.
+  - Client: limit connecting to 10 seconds and a whole request to 60 seconds by default (was: 300 seconds and unlimited), so a hanging server does not block the process. Override with `CURLOPT_CONNECTTIMEOUT` and `CURLOPT_TIMEOUT` (`0` for no limit), e.g. for long-running requests.
+
+- Fixes
+  - Answer exceptions whose code is no HTTP status, e.g. `PDOException` with SQLSTATE `42S02`, by a regular `500` and log the actual error (was: treated as status, ending in a fatal error which concealed the cause and skipped response observers).
+  - Log exceptions completely, if their class name or message contains a null byte, e.g. those of anonymous classes.
+
+- Security
+  - `AccessCheck\FailureLimit` accepts an atomic store, so concurrent requests cannot exceed the limit anymore. Use the new `AccessCheck\RedisFailureStore` (PHP extension `redis`) or implement `AccessCheck\FailureStoreInterface`. **Action needed:** with a PSR-16 cache, any number of concurrent requests still passes the limit.
+  - Do not send messages of exceptions with code `4xx` and of `OutOfRangeException` to clients, if created within an installed package (Composer's `vendor` folder), since they may contain internal details. The status is kept, the message is generic and the exception is logged. Exceptions of packages can implement `Server\Response\PublicMessageInterface` to have their message shown.
+  - `AccessCheck\RateLimit` limits requests without route, too: `404`, `405` and automatic `OPTIONS` responses were not limited. They have the limit of the default group, or of the new argument `unroutedGroup`, with an own counter. Own access checks can support such requests by `AccessCheck\UnroutedAccessCheckInterface`.
+  - `Controller::validateInput()` returns fields having a rule only (was: the whole input), so clients cannot smuggle in additional fields. Add an empty rule list for fields to be accepted without validation, e.g. `'comment' => []`.
+  - Drop cache headers set by a controller (`Cache-Control`, `Expires`, `Pragma`, `ETag`, `Last-Modified`), if it fails by an exception or a fatal error, so errors are not cached publicly by a policy meant for the result. Headers of option `responseHeaders` are kept. To send a cacheable error, set status and headers and return the content instead of throwing.
+  - `AccessCheck\User`: failed logins of unknown users and of users with plain text passwords take as long as those of users with hashed passwords, so existing user names cannot be guessed by response time.
+  - Format `HTML`: escape all content, including error messages (was: sent as given, allowing cross-site scripting by user input). Controllers returning finished HTML must wrap it: `return new RawHtml( $html )` (`Server\Format\RawHtml`). Objects of `UI\HTML\Tag` are sent as HTML, other `Renderable` objects are rendered and escaped.
+  - Formats `PHP` and `XML`: do not expose protected and private properties of returned objects. Objects are now sent as arrays of their public data, following the rules of `JSON` (public properties, `jsonSerialize()`, values of backed enums), instead of serialized class instances.
+  - Client: do not send the body of a former `post()` or `put()` again with following `get()` and `delete()` requests.
+  - Client: `setBasicAuth()` no longer sends the credentials a second time in a misnamed `Authentication` header; the regular `Authorization` header is unchanged.
+  - Client: do not instantiate objects from responses in format `PHP`, they are decoded as `__PHP_Incomplete_Class`. Arrays and scalar values are not affected.
+
 ## 0.6.1 (2026-12-29)
 
 - System
@@ -30,23 +58,6 @@
   - Centralize error response formatting and content negotiation in `ErrorResponder` for pipeline and PHP shutdown errors.
   - Rename `SuccessResponder::sendResponse()` and `ErrorResponder::sendError()` to `prepareResponse()` and `prepareError()`; callers must emit the prepared HTTP response separately.
 
-## 0.6.0 (2026-12-09)
-
-- System
-  - Require PHP 8.5 and update development dependencies.
-  - Update CeusMedia Common, Router and Cache to their PHP 8.5-compatible releases.
-
-## Unreleased (0.5.x)
-
-- System
-  - Support PHP 8.5 while retaining PHP 8.3 as the minimum requirement.
-
-- Features
-  - Restore default and `Accept`-header content negotiation, including quality values, wildcards, and format extensions in request paths.
-  - Import missing HTTP request variables from `$_SERVER` into the environment for SAPI compatibility.
-
-## 0.5.0 (2026-12-09)
-
 - Features
   - Controllers can set response status and headers; explicitly selected statuses are retained for empty results.
   - Add `HEAD` fallback, automatic `OPTIONS`, `405 Allow` responses and body suppression for bodyless response semantics.
@@ -54,7 +65,17 @@
   - Add JSON request body parsing, content-type checks and declarative field validation with structured `422` errors.
   - Add controller helpers for ETag, Last-Modified and Cache-Control headers, plus automatic conditional GET/HEAD responses with `304`.
 
-## 0.5
+- Fixes
+  - Restore default and `Accept`-header content negotiation, including quality values, wildcards, and format extensions in request paths (was missing in 0.6.0).
+  - Import missing HTTP request variables from `$_SERVER` into the environment for SAPI compatibility (was missing in 0.6.0).
+
+## 0.6.0 (2026-12-09)
+
+- System
+  - Require PHP 8.5 and update development dependencies.
+  - Update CeusMedia Common, Router and Cache to their PHP 8.5-compatible releases.
+
+## 0.5.0 (2026-11-02)
 
 - System
   - Require PHP 8.3 (dropped support for PHP < 8.3).

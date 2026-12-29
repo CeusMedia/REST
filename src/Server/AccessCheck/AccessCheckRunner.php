@@ -57,11 +57,24 @@ class AccessCheckRunner
 	 */
 	public function check( HttpRequest $request, Route $route ): void
 	{
-		foreach( $this->accessChecks as $accessCheck ){
-			$result	= $accessCheck->check( $request, $route );
-			if( !$result->isAllowed() )
-				throw new AccessDeniedException( $result->getMessage(), $result->getStatus(), $result->getHeaders() );
-		}
+		foreach( $this->accessChecks as $accessCheck )
+			$this->enforce( $accessCheck->check( $request, $route ) );
+	}
+
+	/**
+	 *	Runs checks supporting requests without route and throws on the first denial.
+	 */
+	public function checkUnrouted( HttpRequest $request ): void
+	{
+		foreach( $this->accessChecks as $accessCheck )
+			if( $accessCheck instanceof UnroutedAccessCheckInterface )
+				$this->enforce( $accessCheck->checkUnrouted( $request ) );
+	}
+
+	private function enforce( AccessResult $result ): void
+	{
+		if( !$result->isAllowed() )
+			throw new AccessDeniedException( $result->getMessage(), $result->getStatus(), $result->getHeaders() );
 	}
 
 }

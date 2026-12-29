@@ -24,6 +24,8 @@ final class ErrorHandlingMiddleware implements MiddlewareInterface
 		catch( Throwable $exception ){
 			while( ob_get_level() > $requestContext->outputBufferLevel )
 				ob_end_clean();
+			//  before headers of the exception are added
+			$requestContext->restoreCacheHeaders();
 			$message	= $this->errorResponder->handleException(
 				$exception,
 				$requestContext->response,

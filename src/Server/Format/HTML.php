@@ -29,10 +29,13 @@ namespace CeusMedia\REST\Server\Format;
 
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
 use CeusMedia\Common\Renderable;
+use CeusMedia\Common\UI\HTML\Tag;
 use RuntimeException;
+use Stringable;
 
 /**
- *	...
+ *	Sends content as HTML. All content is escaped, since it may contain user input,
+ *	except HTML given explicitly as RawHtml or as HTML tag object.
  *
  *	@category		Library
  *	@package		CeusMedia_REST_Server_Format
@@ -55,41 +58,35 @@ class HTML extends AbstractFormat implements FormatInterface
 	 *	@param		HttpResponse							$response
 	 *	@param		object|array|string|int|float|bool		$content
 	 *	@return		string
+	 *	@throws		RuntimeException	if content is not representable as string
 	 */
 	public function transform( HttpResponse $response, object|array|string|int|float|bool $content ): string
 	{
-		if( $content instanceof Renderable)
-			$content	= $content->render();
-		if( $content instanceof \Stringable)
-			$content	= (string) $content;
-		if( is_array( $content ) )
-			$content	= $this->flattenArray( $content );
-		if( is_scalar( $content ) )
-			$content	= (string) $content;
-		if( !is_string( $content ) )
-			throw new RuntimeException( 'Content could not be transformed to string' );
+		$html	= $this->toHtml( $content );
 		$response->addHeaderPair( 'Content-Type', $this->contentType );
-		return $content;
+		return $html;
 	}
 
 	protected function flattenArray( array $array ): string
 	{
-		$list	= [];
-		foreach( $array as $item ){
-			if( is_array( $item ) ){
-				$list[]	= $this->flattenArray( $item );
-				continue;
-			}
-			if( is_scalar( $item ) || $item instanceof \Stringable ){
-				$list[]	= (string) $item;
-				continue;
-			}
-			if( NULL === $item ){
-				$list[]	= '';
-				continue;
-			}
+		return implode( '', array_map( $this->toHtml( ... ), $array ) );
+	}
+
+	/**
+	 *	@param		mixed		$content	Result of a controller or a part of it, arbitrary by design
+	 *	@throws		RuntimeException	if content is not representable as string
+	 */
+	private function toHtml( mixed $content ): string
+	{
+		//  other Renderable classes are no proof of safe HTML, e.g. ADT\URL renders a plain URL
+		if( $content instanceof RawHtml || $content instanceof Tag )
+			return $content->render();
+		if( is_array( $content ) )
+			return $this->flattenArray( $content );
+		if( $content instanceof Renderable )
+			$content	= $content->render();
+		if( NULL !== $content && !is_scalar( $content ) && !$content instanceof Stringable )
 			throw new RuntimeException( 'Content could not be transformed to string' );
-		}
-		return implode( '', $list );
+		return htmlspecialchars( (string) $content, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8' );
 	}
 }

@@ -56,6 +56,28 @@ class NewAccessChecksTest extends TestCase
 		self::assertTrue( $check->check( $a, new Route( '/free', 'GET' ) )->isAllowed(), 'no group, no default: not limited' );
 	}
 
+	public function testRateLimitOfRequestsWithoutRoute(): void
+	{
+		$clock	= static fn(): int => 1_000_000_040;
+		$limits	= ['api' => [2, 60], 'strict' => [1, 60]];
+		$a		= $this->requestFrom( '198.51.100.1' );
+
+		$check	= new RateLimit( new MemoryCache( NULL ), $limits, 'api', 'rateLimit', $clock );
+		self::assertTrue( $check->checkUnrouted( $a )->isAllowed() );
+		self::assertTrue( $check->checkUnrouted( $a )->isAllowed() );
+		self::assertSame( 429, $check->checkUnrouted( $a )->getStatus(), 'limit of default group' );
+		self::assertTrue( $check->check( $a, new Route( '/data', 'GET' ) )->isAllowed(), 'own counter' );
+		self::assertTrue( $check->checkUnrouted( $this->requestFrom( '198.51.100.2' ) )->isAllowed(), 'other IP' );
+
+		$check	= new RateLimit( new MemoryCache( NULL ), $limits, 'api', 'rateLimit', $clock, 'strict' );
+		self::assertTrue( $check->checkUnrouted( $a )->isAllowed() );
+		self::assertSame( 429, $check->checkUnrouted( $a )->getStatus(), 'limit of own group' );
+
+		$check	= new RateLimit( new MemoryCache( NULL ), $limits, NULL, 'rateLimit', $clock );
+		for( $i = 0; $i < 5; $i++ )
+			self::assertTrue( $check->checkUnrouted( $a )->isAllowed(), 'no group: not limited' );
+	}
+
 	public function testRateLimitRejectsInvalidConfig(): void
 	{
 		$this->expectException( InvalidArgumentException::class );

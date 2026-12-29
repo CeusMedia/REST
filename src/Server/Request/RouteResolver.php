@@ -99,28 +99,48 @@ class RouteResolver
 		if( NULL !== $route )
 			return $route;
 
-		$allowedMethods	= $this->getAllowedMethodsForPath( $path, $router, $method );
-		if( [] !== $allowedMethods )
-			$this->throwMethodNotAllowed( $response, $allowedMethods );
-
-		foreach( $formats as $format ){
-			$extension	= $format->getExtension();
-			if( '' === $extension || !str_ends_with( $path, $extension ) || $path === $extension )
-				continue;
-			$routePath	= substr( $path, 0, -strlen( $extension ) );
-			$route		= $this->tryResolveRouteForRequest( $routePath, $method, $router, $method );
+		//  try all format extensions before answering 405: another route may match the path including its extension by another method
+		$formatPaths	= $this->getFormatPaths( $path, $formats );
+		foreach( $formatPaths as [$routePath, $format] ){
+			$route	= $this->tryResolveRouteForRequest( $routePath, $method, $router, $method );
 			if( NULL !== $route ){
-				Log::debug( 'REST Server: resolveRoute: format by extension '.$extension );
+				Log::debug( 'REST Server: resolveRoute: format by extension '.$format->getExtension() );
 				$formatByExtension	= $format;
 				return $route;
 			}
-			$allowedMethods	= $this->getAllowedMethodsForPath( $routePath, $router, $method );
-			if( [] !== $allowedMethods ){
-				$formatByExtension	= $format;
-				$this->throwMethodNotAllowed( $response, $allowedMethods );
+		}
+
+		$allowedMethods	= $this->getAllowedMethodsForPath( $path, $router, $method, $formats );
+		if( [] === $allowedMethods )
+			throw new ResolverException( 'Route is not resolvable' );
+
+		//  the extension selects the format of the error only if no route matches the path including its extension
+		if( [] === $this->getAllowedMethodsForPath( $path, $router, $method ) ){
+			foreach( $formatPaths as [$routePath, $format] ){
+				if( [] !== $this->getAllowedMethodsForPath( $routePath, $router, $method ) ){
+					$formatByExtension	= $format;
+					break;
+				}
 			}
 		}
-		throw new ResolverException( 'Route is not resolvable' );
+		$this->throwMethodNotAllowed( $response, $allowedMethods );
+	}
+
+	/**
+	 *	Returns the path without extension for every format whose extension ends the path, e.g. /users for /users.json.
+	 *	@param	string							$path
+	 *	@param	array<array-key,FormatInterface>	$formats
+	 *	@return	list<array{string,FormatInterface}>
+	 */
+	public function getFormatPaths( string $path, array $formats ): array
+	{
+		$formatPaths	= [];
+		foreach( $formats as $format ){
+			$extension	= $format->getExtension();
+			if( '' !== $extension && str_ends_with( $path, $extension ) && $path !== $extension )
+				$formatPaths[]	= [substr( $path, 0, -strlen( $extension ) ), $format];
+		}
+		return $formatPaths;
 	}
 
 	/**
@@ -161,14 +181,17 @@ class RouteResolver
 
 	/**
 	 *	Returns methods that resolve to a route for this path, plus implicit HEAD and OPTIONS.
+	 *	If formats are given, methods available by format extension (e.g. /users.json) are included.
 	 *	@param	string	$path
 	 *	@param	Router	$router
 	 *	@param	string	$requestMethod
+	 *	@param	array<array-key,FormatInterface>	$formats
 	 *	@return	list<string>
 	 */
-	public function getAllowedMethodsForPath( string $path, Router $router, string $requestMethod ): array
+	public function getAllowedMethodsForPath( string $path, Router $router, string $requestMethod, array $formats = [] ): array
 	{
-		$allowed	= [];
+		//  collect distinct methods first: resolving runs through all routes, so do it once per method, not per route
+		$candidates	= [];
 		/** @var array<array-key,Route> $routes */
 		$routes	= $router->getRoutes();
 		foreach( $routes as $route ){
@@ -177,10 +200,19 @@ class RouteResolver
 				if( !is_string( $method ) )
 					continue;
 				$method	= strtoupper( trim( $method ) );
-				if( '' === $method || 'CLI' === $method || isset( $allowed[$method] ) )
-					continue;
-				if( NULL !== $this->tryResolveRoute( $path, $method, $router, $requestMethod ) )
+				if( '' !== $method && 'CLI' !== $method )
+					$candidates[$method]	= $method;
+			}
+		}
+
+		$allowed	= [];
+		$paths	= [$path, ...array_column( $this->getFormatPaths( $path, $formats ), 0 )];
+		foreach( $candidates as $method ){
+			foreach( $paths as $candidatePath ){
+				if( NULL !== $this->tryResolveRoute( $candidatePath, $method, $router, $requestMethod ) ){
 					$allowed[$method]	= TRUE;
+					break;
+				}
 			}
 		}
 		if( isset( $allowed['GET'] ) )

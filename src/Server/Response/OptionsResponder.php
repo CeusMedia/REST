@@ -31,6 +31,7 @@ namespace CeusMedia\REST\Server\Response;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
+use CeusMedia\REST\Server\Format\FormatInterface;
 use CeusMedia\REST\Server\Request\RouteResolver;
 use CeusMedia\Router\Router;
 
@@ -51,6 +52,7 @@ class OptionsResponder
 	 *	@param	RouteResolver	$routeResolver
 	 *	@param	Router			$router
 	 *	@param	ResponseBodyHandler	$responseBodyHandler
+	 *	@param	array<array-key,FormatInterface>	$formats	Enabled formats, to respect extensions in the path
 	 */
 	public function handle(
 		HttpRequest $request,
@@ -58,7 +60,8 @@ class OptionsResponder
 		string $path,
 		RouteResolver $routeResolver,
 		Router $router,
-		ResponseBodyHandler $responseBodyHandler
+		ResponseBodyHandler $responseBodyHandler,
+		array $formats = []
 	): bool
 	{
 		if( !$request->getMethod()->isOptions() )
@@ -66,7 +69,10 @@ class OptionsResponder
 		$requestMethod	= $request->getMethod()->get();
 		if( NULL !== $routeResolver->tryResolveRoute( $path, 'OPTIONS', $router, $requestMethod ) )
 			return FALSE;
-		$allowedMethods	= $routeResolver->getAllowedMethodsForPath( $path, $router, $requestMethod );
+		foreach( $routeResolver->getFormatPaths( $path, $formats ) as [$routePath] )
+			if( NULL !== $routeResolver->tryResolveRoute( $routePath, 'OPTIONS', $router, $requestMethod ) )
+				return FALSE;
+		$allowedMethods	= $routeResolver->getAllowedMethodsForPath( $path, $router, $requestMethod, $formats );
 		if( [] === $allowedMethods )
 			return FALSE;
 

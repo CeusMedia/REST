@@ -85,6 +85,14 @@ class Controller_Errors extends Controller
 		throw new InvalidArgumentException( 'Field "name" is missing', 422 );
 	}
 
+	public function validInput(): array
+	{
+		return $this->validateInput(
+			['name' => 'Eve', 'isAdmin' => TRUE, 'comment' => 'free text'],
+			['name' => ['type' => 'string'], 'comment' => [], 'age' => ['type' => 'integer']]
+		);
+	}
+
 	public function invalidInput(): array
 	{
 		return $this->validateInput(

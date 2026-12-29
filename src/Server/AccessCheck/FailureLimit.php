@@ -35,6 +35,7 @@ use CeusMedia\Router\Route;
 use Closure;
 use InvalidArgumentException;
 use Psr\SimpleCache\CacheInterface;
+use WeakMap;
 
 /**
  *	Limits failed requests per client IP and group, e.g. wrong passwords or codes on login routes.
@@ -43,10 +44,13 @@ use Psr\SimpleCache\CacheInterface;
  *	reached, requests of the group are denied with 429 and Retry-After until the period after the first
  *	counted failure is over. Successful requests do not reset the counter, so a valid account cannot be used
  *	to clear the failures of an attack.
- *	Counters are kept in any PSR-16 cache; the client IP respects trusted proxies.
- *	Note: PSR-16 has no atomic increment, so concurrent requests may exceed the limit slightly.
+ *	The client IP respects trusted proxies.
+ *	Use a FailureStoreInterface, e.g. RedisFailureStore, to protect against attacks: requests in progress count
+ *	until their status is known, so concurrent requests cannot exceed the limit.
+ *	Any PSR-16 cache can be used instead, but it has no atomic increment: failures are counted after the request only,
+ *	so ANY number of concurrent requests can pass the limit.
  *
- *	Example: new FailureLimit( $cache, ['auth' => [20, 900]] ) and route meta {"failureLimit": "auth"}
+ *	Example: new FailureLimit( new RedisFailureStore( $redis ), ['auth' => [20, 900]] ) and route meta {"failureLimit": "auth"}
  *
  *	@category		Library
  *	@package		CeusMedia_REST_Server_AccessCheck
@@ -63,15 +67,18 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 	/** @var Closure(): int */
 	protected Closure $clock;
 
+	/** @var WeakMap<HttpRequest,array<string,string>> Tokens of open attempts by key */
+	private WeakMap $tokens;
+
 	/**
-	 *	@param	CacheInterface							$cache
+	 *	@param	CacheInterface|FailureStoreInterface	$cache				Store for failures; PSR-16 caches are not safe for concurrent requests
 	 *	@param	array<string,array<int|string,int>>		$limits				Group => [failures, period in seconds] or ['limit' => …, 'period' => …]
 	 *	@param	array<int,int>							$failureStatuses	Response statuses counted as failure
 	 *	@param	string									$metaKey			Route meta key of the group
 	 *	@param	(callable(): int)|NULL					$clock				Returns the current Unix time (tests)
 	 */
 	public function __construct(
-		protected CacheInterface $cache,
+		protected CacheInterface|FailureStoreInterface $cache,
 		array $limits,
 		protected array $failureStatuses = [401, 403],
 		protected string $metaKey = 'failureLimit',
@@ -85,6 +92,7 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 				throw new InvalidArgumentException( 'Invalid failure limit for group "'.$group.'": limit and period must be positive' );
 			$this->limits[$group]	= ['limit' => $count, 'period' => $period];
 		}
+		$this->tokens	= new WeakMap();
 		$this->clock	= NULL !== $clock ? Closure::fromCallable( $clock ) : static fn(): int => time();
 	}
 
@@ -93,27 +101,53 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 		$group	= $this->getGroup( $route );
 		if( NULL === $group )
 			return AccessResult::allow();
+		$key	= $this->getKey( $group, $request );
+		$cache	= $this->cache;
+		if( $cache instanceof FailureStoreInterface ){
+			$result	= $cache->reserve( $key, $this->limits[$group]['limit'], $this->limits[$group]['period'] );
+			if( is_int( $result ) )
+				return $this->deny( $result );
+			$this->tokens[$request]	= [$key => $result] + ( $this->tokens[$request] ?? [] );
+			return AccessResult::allow();
+		}
 		$now	= ( $this->clock )();
-		[$count, $until]	= $this->read( $this->getKey( $group, $request ), $now );
+		[$count, $until]	= $this->read( $cache, $key, $now );
 		if( $count >= $this->limits[$group]['limit'] )
-			return AccessResult::deny( 429, 'Too Many Failed Attempts', ['Retry-After' => (string) max( 1, $until - $now )] );
+			return $this->deny( $until - $now );
 		return AccessResult::allow();
 	}
 
 	public function observeResponse( HttpRequest $request, Route $route, int $status ): void
 	{
 		$group	= $this->getGroup( $route );
-		if( NULL === $group || !in_array( $status, $this->failureStatuses, TRUE ) )
+		if( NULL === $group )
+			return;
+		$key		= $this->getKey( $group, $request );
+		$isFailure	= in_array( $status, $this->failureStatuses, TRUE );
+		$cache	= $this->cache;
+		if( $cache instanceof FailureStoreInterface ){
+			$tokens	= $this->tokens[$request] ?? [];
+			//  without token: denied by this check or by a former one
+			if( isset( $tokens[$key] ) || $isFailure )
+				$cache->settle( $key, $tokens[$key] ?? '', $this->limits[$group]['period'], $isFailure );
+			unset( $this->tokens[$request] );
+			return;
+		}
+		if( !$isFailure )
 			return;
 		$now	= ( $this->clock )();
-		$key	= $this->getKey( $group, $request );
-		[$count, $until]	= $this->read( $key, $now );
+		[$count, $until]	= $this->read( $cache, $key, $now );
 		if( 0 === $count )
 			$until	= $now + $this->limits[$group]['period'];
-		$this->cache->set( $key, ( $count + 1 ).':'.$until, max( 1, $until - $now ) );
+		$cache->set( $key, ( $count + 1 ).':'.$until, max( 1, $until - $now ) );
 	}
 
 	/*  --  PROTECTED  --  */
+
+	protected function deny( int $seconds ): AccessResult
+	{
+		return AccessResult::deny( 429, 'Too Many Failed Attempts', ['Retry-After' => (string) max( 1, $seconds )] );
+	}
 
 	protected function getGroup( Route $route ): ?string
 	{
@@ -137,9 +171,9 @@ class FailureLimit implements AccessCheckInterface, ResponseObserverInterface
 	 *	Reads failures and end of period, stored as string "count:until" (some cache adapters store strings only).
 	 *	@return		array{int, int}		Count (0 if none or expired) and end of period (Unix time)
 	 */
-	protected function read( string $key, int $now ): array
+	protected function read( CacheInterface $cache, string $key, int $now ): array
 	{
-		$stored	= $this->cache->get( $key );
+		$stored	= $cache->get( $key );
 		if( !is_string( $stored ) || 1 !== preg_match( '/^(\d+):(\d+)$/', $stored, $matches ) )
 			return [0, 0];
 		$until	= (int) $matches[2];

@@ -30,12 +30,14 @@ namespace CeusMedia\REST\Server\Response;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
+use CeusMedia\Common\Net\HTTP\Status as HttpStatus;
 use CeusMedia\REST\Server\AccessCheck\AccessDeniedException;
 use CeusMedia\REST\Server\Format\FormatInterface;
 use CeusMedia\REST\Server\Request\ContentNegotiator;
 use CeusMedia\Router\Log;
 use CeusMedia\Router\ResolverException;
 use CeusMedia\Router\Route;
+use Composer\Autoload\ClassLoader;
 use OutOfRangeException;
 use Throwable;
 
@@ -143,8 +145,8 @@ class ErrorResponder
 
 	/**
 	 *	Sets the response status for an exception and returns the message for the client.
-	 *	Client errors (4xx) show their message; internal errors (5xx) only a generic text unless exposeErrors is set.
-	 *	Details are logged.
+	 *	Client errors (4xx) of the application show their message. Internal errors (5xx) and client errors of installed
+	 *	packages show a generic text only, unless exposeErrors is set, and are logged.
 	 *	@param	Throwable		$exception
 	 *	@return	string
 	 */
@@ -155,23 +157,52 @@ class ErrorResponder
 			return 'No content found for this route';
 		}
 		if( $exception instanceof AccessDeniedException ){
-			$response->setStatus( $exception->getCode() );
+			$response->setStatus( self::getErrorStatus( $exception ) ?? 403 );
 			foreach( $exception->getHeaders() as $name => $value )
 				$response->addHeaderPair( $name, $value, TRUE );
 			return $exception->getMessage();
 		}
-		if( $exception instanceof OutOfRangeException ){
-			$response->setStatus( 404 );
-			return $exception->getMessage();
-		}
-		$code	= $exception->getCode();
-		$status	= $code >= 400 && $code <= 599 ? $code : 500;
+		$status	= $exception instanceof OutOfRangeException ? 404 : self::getErrorStatus( $exception ) ?? 500;
 		$response->setStatus( $status );
-		if( $status < 500 )
+		if( $status < 500 && self::hasPublicMessage( $exception ) )
 			return $exception->getMessage();
 		Log::error( 'REST Server: '.get_class( $exception ).': '.$exception->getMessage(), ['file' => $exception->getFile(), 'line' => $exception->getLine()] );
-		error_log( 'REST Server: '.$exception );
-		return $exposeErrors ? $exception->getMessage() : 'Internal Server Error';
+		//  error_log() stops at null bytes, contained in names of anonymous classes and maybe in messages
+		error_log( 'REST Server: '.str_replace( "\0", '\0', (string) $exception ) );
+		return $exposeErrors ? $exception->getMessage() : HttpStatus::getText( $status < 500 ? $status : 500 );
+	}
+
+	/**
+	 *	Returns the exception code if it is an HTTP error status.
+	 *	Other codes have another meaning, e.g. PDOException has SQLSTATE codes like "42S02", which are strings.
+	 *	@return	int|NULL
+	 */
+	private static function getErrorStatus( Throwable $exception ): ?int
+	{
+		$code	= $exception->getCode();
+		return is_int( $code ) && $code >= 400 && $code <= 599 && HttpStatus::isCode( $code ) ? $code : NULL;
+	}
+
+	/**
+	 *	Tells whether the message is meant for clients: not if the exception was created within an installed package,
+	 *	e.g. an HTTP client reporting a 404 of an internal service, including its URL.
+	 */
+	private static function hasPublicMessage( Throwable $exception ): bool
+	{
+		if( $exception instanceof PublicMessageInterface )
+			return TRUE;
+		$file	= $exception->getFile();
+		//  this library is an installed package itself
+		if( str_starts_with( $file, dirname( __DIR__, 2 ).DIRECTORY_SEPARATOR ) )
+			return TRUE;
+		if( !class_exists( ClassLoader::class, FALSE ) )
+			return TRUE;
+		foreach( array_keys( ClassLoader::getRegisteredLoaders() ) as $vendorPath ){
+			$realPath	= realpath( $vendorPath );
+			if( FALSE !== $realPath && str_starts_with( $file, $realPath.DIRECTORY_SEPARATOR ) )
+				return FALSE;
+		}
+		return TRUE;
 	}
 
 	/**
@@ -197,6 +228,7 @@ class ErrorResponder
 	): string
 	{
 		$response->setStatus( $status );
+		$contentNegotiator->addVaryHeader( $response, $formatByExtension, $forceMimeType );
 		try{
 			$format	= $contentNegotiator->negotiate(
 				formatByExtension: $formatByExtension,
