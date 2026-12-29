@@ -46,11 +46,11 @@ class AccessCheckTest extends TestCase
 		$_SERVER['HTTP_AUTHORIZATION']	= 'Bearer t0ken-B';
 		self::assertSame( '', $check->perform( new HttpRequest() ) );
 		$_SERVER['HTTP_AUTHORIZATION']	= 'Token="t0ken-A"';
-		self::assertSame( '', $check->perform( new HttpRequest() ) );
+		self::assertAuthResult( '', $check->perform( new HttpRequest() ) );
 		$_SERVER['HTTP_AUTHORIZATION']	= 'Bearer wrong';
 		self::assertSame( 'Access denied', $check->perform( new HttpRequest() ) );
 		unset( $_SERVER['HTTP_AUTHORIZATION'] );
-		self::assertSame( 'Access denied', $check->perform( new HttpRequest() ) );
+		self::assertAuthResult( 'Access denied', $check->perform( new HttpRequest() ) );
 	}
 
 	public function testUserWithHashAndPlainPassword(): void
@@ -95,6 +95,11 @@ class AccessCheckTest extends TestCase
 		$_SERVER['PHP_AUTH_USER']	= $user;
 		$_SERVER['PHP_AUTH_PW']		= $password;
 		return $check->perform( new HttpRequest() );
+	}
+
+	private static function assertAuthResult( string $expected, string $actual ): void
+	{
+		self::assertSame( $expected, $actual );
 	}
 
 	private function requestFrom( string $ip ): HttpRequest

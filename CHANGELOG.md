@@ -30,10 +30,22 @@
   - Centralize error response formatting and content negotiation in `ErrorResponder` for pipeline and PHP shutdown errors.
   - Rename `SuccessResponder::sendResponse()` and `ErrorResponder::sendError()` to `prepareResponse()` and `prepareError()`; callers must emit the prepared HTTP response separately.
 
+## 0.6.0 (2026-12-09)
+
+- System
+  - Require PHP 8.5 and update development dependencies.
+  - Update CeusMedia Common, Router and Cache to their PHP 8.5-compatible releases.
+
 ## Unreleased (0.5.x)
 
 - System
   - Support PHP 8.5 while retaining PHP 8.3 as the minimum requirement.
+
+- Features
+  - Restore default and `Accept`-header content negotiation, including quality values, wildcards, and format extensions in request paths.
+  - Import missing HTTP request variables from `$_SERVER` into the environment for SAPI compatibility.
+
+## 0.5.0 (2026-12-09)
 
 - Features
   - Controllers can set response status and headers; explicitly selected statuses are retained for empty results.

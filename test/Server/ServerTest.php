@@ -24,7 +24,7 @@ class ServerTest extends TestCase
 {
 	private array $server;
 	private string|false $errorLog;
-	/** FALSE: request variables in $_SERVER only, like the built-in web server (php -S) */
+	/** FALSE: request variables are available in $_SERVER only, like with the built-in web server. */
 	private bool $useEnvironment	= TRUE;
 
 	protected function setUp(): void
@@ -38,7 +38,6 @@ class ServerTest extends TestCase
 	{
 		$_SERVER	= $this->server;
 		ini_set( 'error_log', FALSE !== $this->errorLog ? $this->errorLog : '' );
-		restore_error_handler();
 		foreach( ['HTTP_HOST', 'REQUEST_METHOD', 'REQUEST_URI', 'SCRIPT_NAME', 'HTTP_ACCEPT'] as $key )
 			putenv( $key );
 	}
@@ -422,7 +421,7 @@ class ServerTest extends TestCase
 		self::assertSame( ['ok' => TRUE], json_decode( $body, TRUE ) );
 		self::assertSame( '/errors/ok', getenv( 'REQUEST_URI' ), 'imported to environment' );
 
-		//  environment wins, if given: $_SERVER says "nothing" (204), environment says "ok" (200)
+		//  environment wins when already set, even if $_SERVER has a different request URI
 		putenv( 'REQUEST_URI=/errors/ok' );
 		[$status]	= $this->call( 'nothing', [], NULL, NULL, 'application/json', FALSE );
 		self::assertSame( 200, $status );
@@ -709,8 +708,9 @@ class ServerTest extends TestCase
 		foreach( $server->getResponse()->getHeaders() as $field ){
 			if( !$field instanceof HeaderField )
 				continue;
+			$name	= $field->getName();
 			$value	= $field->getValue();
-			$headers[strtolower( $field->getName() )]	= is_scalar( $value ) ? (string) $value : '';
+			$headers[strtolower( $name )]	= is_scalar( $value ) ? (string) $value : '';
 		}
 		return [$status, $body, $headers];
 	}

@@ -64,29 +64,32 @@ class User extends AbstractAccessCheck
 	public function perform( HttpRequest $request ): string
 	{
 		Log::debug( 'AccessCheck: User: perform' );
-		$filePath	= $this->options['filePath'] ?? '';
-		$filePath	= is_string( $filePath ) ? $filePath : '';
+		$filePath	= $this->options['filePath'];
+		if( !is_string( $filePath ) )
+			return 'Access denied';
 		if( !file_exists( $filePath ) ){
 			Log::error( 'AccessCheck: User: users file missing: '.$filePath );
 			return 'Access denied';
 		}
-		$data	= (array) JsonReader::load( $filePath, TRUE );
+		$data	= JsonReader::load( $filePath, TRUE );
+		if( !is_array( $data ) )
+			return 'Access denied';
 		/** @var array<string,array{password: string, enabled: bool}> $users */
 		$users	= [];
 		foreach( $data as $key => $value ){
-			if( !is_array( $value ) )
+			if( !is_string( $key ) || !is_array( $value ) )
 				continue;
 			$password	= $value['password'] ?? '';
-			$users[(string) $key]	= [
-				'password'	=> is_scalar( $password ) ? (string) $password : '',
-				//  key "disabled" (any value) disables, like before
-				'enabled'	=> !isset( $value['disabled'] ) && (bool) ( $value['enabled'] ?? TRUE ),
+			$enabled	= $value['enabled'] ?? TRUE;
+			$users[$key]	= [
+				'password'	=> is_string( $password ) ? $password : '',
+				'enabled'	=> !isset( $value['disabled'] ) && (bool) $enabled,
 			];
 		}
-		$givenUsername	= $_SERVER['PHP_AUTH_USER'] ?? '';
-		$givenUsername	= is_string( $givenUsername ) ? trim( $givenUsername ) : '';
-		$givenPassword	= $_SERVER['PHP_AUTH_PW'] ?? '';
-		$givenPassword	= is_string( $givenPassword ) ? $givenPassword : '';
+		$username		= $_SERVER['PHP_AUTH_USER'] ?? '';
+		$givenUsername	= trim( is_string( $username ) ? $username : '' );
+		$password		= $_SERVER['PHP_AUTH_PW'] ?? '';
+		$givenPassword	= is_string( $password ) ? $password : '';
 		if( '' === $givenUsername || '' === $givenPassword )
 			return 'Access denied';
 

@@ -70,7 +70,7 @@ class Server
 	protected array $defaultOptions	= [
 		'classContext'		=> Server\Context::class,
 		'forceMimeType'		=> NULL,
-		//  format for "Accept: */*" and requests without Accept header, first enabled format if not enabled
+		//  format for "Accept: */*" and requests without an Accept header, first enabled format if not enabled
 		'defaultMimeType'	=> 'application/json',
 		'routesFile'		=> NULL,
 		'routesFolder'		=> NULL,
@@ -150,8 +150,9 @@ class Server
 		$this->responseEmitter	= new ResponseEmitter();
 		$this->options	= new Dictionary( OptionsMerger::merge( $this->defaultOptions, $options ) );
 //		Log::debug( '> Options: ', $this->options->getAll() );
-		/** @var string $contextClassName */
 		$contextClassName	= $this->options->get( 'classContext' );
+		if( !is_string( $contextClassName ) )
+			throw new RuntimeException( 'Context class must be a class name' );
 		Log::debug( '> Context Class: '.$contextClassName );
 		/** @var Context|FrameworkEnvironment $context */
 		$context			= $initializer->createContext( $contextClassName );
