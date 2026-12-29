@@ -2,7 +2,15 @@
 declare(strict_types=1);
 
 use CeusMedia\Common\Net\HTTP\Header\Field as HeaderField;
+use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\REST\Server;
+use CeusMedia\REST\Server\AccessCheck\AccessCheckInterface;
+use CeusMedia\REST\Server\AccessCheck\AccessResult;
+use CeusMedia\REST\Server\AccessCheck\ResponseObserverInterface;
+use CeusMedia\REST\Server\Pipeline\MiddlewareInterface;
+use CeusMedia\REST\Server\Pipeline\RequestContext;
+use CeusMedia\REST\Server\Request\ContentNegotiator;
+use CeusMedia\REST\Server\Response\ResponseObserverInterface as IndependentResponseObserverInterface;
 use CeusMedia\Router\Registry\Source\Memory as MemorySource;
 use CeusMedia\Router\Route;
 use PHPUnit\Framework\TestCase;
@@ -41,6 +49,295 @@ class ServerTest extends TestCase
 		self::assertSame( ['ok' => TRUE], json_decode( $body, TRUE ) );
 	}
 
+	public function testCustomMiddlewareWrapsTheBuiltInPipeline(): void
+	{
+		$events	= [];
+		$record	= static function( string $event ) use ( &$events ): void { $events[] = $event; };
+		$middleware	= new class( $record ) implements MiddlewareInterface {
+			public function __construct( private Closure $record ) {}
+
+			public function process( RequestContext $requestContext, callable $next ): void
+			{
+				($this->record)( 'before' );
+				$next( $requestContext );
+				($this->record)( 'after:'.$requestContext->response->getStatus() );
+				$requestContext->response->addHeaderPair( 'X-Pipeline-Middleware', 'complete', TRUE );
+			}
+		};
+		$setup	= static function( Server $server ) use ( $middleware ): void {
+			$server->addMiddleware( $middleware );
+		};
+		[$status, , $headers]	= $this->call( 'ok', setup: $setup );
+
+		self::assertSame( 200, $status );
+		self::assertSame( ['before', 'after:200 OK'], $events );
+		self::assertSame( 'complete', $headers['x-pipeline-middleware'] ?? NULL );
+	}
+
+	public function testCustomMiddlewareExceptionsAreHandledByThePipeline(): void
+	{
+		$middleware	= new class implements MiddlewareInterface {
+			public function process( RequestContext $requestContext, callable $next ): void
+			{
+				throw new RuntimeException( 'middleware failed' );
+			}
+		};
+		$setup	= static function( Server $server ) use ( $middleware ): void {
+			$server->addMiddleware( $middleware );
+		};
+		[$status, $body]	= $this->call( 'ok', setup: $setup );
+
+		self::assertSame( 500, $status );
+		self::assertSame( 'Internal Server Error', $this->decode( $body )['error']['message'] ?? NULL );
+	}
+
+	public function testResponseObserverReceivesStatusAfterMiddlewareFailureIsHandled(): void
+	{
+		$statuses	= [];
+		$observer	= new class( static function( int $status ) use ( &$statuses ): void {
+			$statuses[]	= $status;
+		} ) implements IndependentResponseObserverInterface {
+			public function __construct( private Closure $record ) {}
+
+			public function observeResponse( HttpRequest $request, Route $route, int $status ): void
+			{
+				($this->record)( $status );
+			}
+		};
+		$middleware	= new class implements MiddlewareInterface {
+			public function process( RequestContext $requestContext, callable $next ): void
+			{
+				$next( $requestContext );
+				throw new RuntimeException( 'middleware failed after response preparation' );
+			}
+		};
+		$setup	= static function( Server $server ) use ( $observer, $middleware ): void {
+			$server->addResponseObserver( $observer );
+			$server->addMiddleware( $middleware );
+		};
+		[$status] = $this->call( 'ok', setup: $setup );
+
+		self::assertSame( 500, $status );
+		self::assertSame( [500], $statuses );
+	}
+
+	public function testAccessCheckCanObservePreparedResponseStatus(): void
+	{
+		$statuses	= [];
+		$record	= static function( int $status ) use ( &$statuses ): void { $statuses[] = $status; };
+		$check	= new class( $record ) implements AccessCheckInterface, ResponseObserverInterface {
+			public function __construct( private Closure $record ) {}
+
+			public function check( HttpRequest $request, Route $route ): AccessResult
+			{
+				return AccessResult::allow();
+			}
+
+			public function observeResponse( HttpRequest $request, Route $route, int $status ): void
+			{
+				($this->record)( $status );
+			}
+		};
+		$setup	= static function( Server $server ) use ( $check ): void {
+			$server->addAccessCheck( $check );
+		};
+		[$status] = $this->call( 'ok', setup: $setup );
+
+		self::assertSame( 200, $status );
+		self::assertSame( [200], $statuses );
+	}
+
+	public function testResponseObserverCanBeRegisteredWithoutAccessCheck(): void
+	{
+		$statuses	= [];
+		$record	= static function( int $status ) use ( &$statuses ): void { $statuses[] = $status; };
+		$observer	= new class( $record ) implements IndependentResponseObserverInterface {
+			public function __construct( private Closure $record ) {}
+
+			public function observeResponse( HttpRequest $request, Route $route, int $status ): void
+			{
+				($this->record)( $status );
+			}
+		};
+		$setup	= static function( Server $server ) use ( $observer ): void {
+			$server->addResponseObserver( $observer );
+		};
+		[$status] = $this->call( 'ok', setup: $setup );
+
+		self::assertSame( 200, $status );
+		self::assertSame( [200], $statuses );
+	}
+
+	public function testServerGeneratesOpenApiFromRegisteredRoutes(): void
+	{
+		/** @var array{openapi:string,info:array<string,mixed>,servers?:list<array<string,mixed>>,components?:array<string,mixed>,paths:array<string,array<string,array<string,mixed>>>} $document */
+		$document	= [];
+		$setup		= static function( Server $server ) use ( &$document ): void {
+			$document	= $server->getOpenApiDocument( ['title' => 'Errors API', 'version' => '1.0.0'] );
+		};
+		$this->call( 'ok', setup: $setup );
+
+		self::assertSame( '3.1.0', $document['openapi'] );
+		self::assertArrayHasKey( '/errors/ok', $document['paths'] );
+		$path	= $document['paths']['/errors/ok'] ?? [];
+		self::assertArrayHasKey( 'get', $path );
+	}
+
+	public function testControllerCanSetCreatedStatusAndLocation(): void
+	{
+		[$status, $body, $headers]	= $this->call( 'created' );
+		self::assertSame( 201, $status );
+		self::assertSame( ['id' => 42], json_decode( $body, TRUE ) );
+		self::assertSame( '/errors/42', $headers['location'] ?? NULL );
+	}
+
+	public function testAcceptedStatusSurvivesNullResult(): void
+	{
+		[$status, $body]	= $this->call( 'accepted' );
+		self::assertSame( 202, $status );
+		self::assertSame( '', $body );
+	}
+
+	public function testMethodNotAllowedIncludesAllowHeader(): void
+	{
+		[$status, , $headers]	= $this->call( 'ok', method: 'POST' );
+		self::assertSame( 405, $status );
+		self::assertSame( 'GET, HEAD, OPTIONS', $headers['allow'] ?? NULL );
+	}
+
+	public function testOptionsReturnsAllowedMethodsWithoutCallingController(): void
+	{
+		[$status, $body, $headers]	= $this->call( 'ok', method: 'OPTIONS' );
+		self::assertSame( 204, $status );
+		self::assertSame( '', $body );
+		self::assertSame( 'GET, HEAD, OPTIONS', $headers['allow'] ?? NULL );
+	}
+
+	public function testExplicitOptionsRouteTakesPrecedenceOverAutomaticResponse(): void
+	{
+		$setup	= static function( Server $server ): void {
+			$source	= new MemorySource();
+			$route	= new Route( '/errors/ok', 'OPTIONS' );
+			$route->setController( 'Controller_Errors' );
+			$route->setAction( 'created' );
+			$source->routes[]	= $route;
+			$server->addRouterRegistrySource( $source );
+		};
+		[$status, $body]	= $this->call( 'ok', setup: $setup, method: 'OPTIONS' );
+
+		self::assertSame( 201, $status );
+		self::assertSame( ['id' => 42], json_decode( $body, TRUE ) );
+	}
+
+	public function testHeadUsesGetRouteAndSuppressesBody(): void
+	{
+		[$status, $body]	= $this->call( 'ok', method: 'HEAD' );
+		self::assertSame( 200, $status );
+		self::assertSame( '', $body );
+	}
+
+	public function testHeadErrorSuppressesBody(): void
+	{
+		[$status, $body]	= $this->call( 'ok', [], '/missing', method: 'HEAD' );
+		self::assertSame( 404, $status );
+		self::assertSame( '', $body );
+	}
+
+	public function testNotModifiedSuppressesBody(): void
+	{
+		[$status, $body]	= $this->call( 'notModified' );
+		self::assertSame( 304, $status );
+		self::assertSame( '', $body );
+	}
+
+	public function testMatchingETagReturnsNotModifiedAndRetainsCacheHeaders(): void
+	{
+		[$status, $body, $headers] = $this->call(
+			'cached',
+			requestHeaders: ['If-None-Match' => '"v1"']
+		);
+		self::assertSame( 304, $status );
+		self::assertSame( '', $body );
+		self::assertSame( '"v1"', $headers['etag'] ?? NULL );
+		self::assertSame( 'public, max-age=60', $headers['cache-control'] ?? NULL );
+		self::assertSame( 'Wed, 21 Oct 2015 07:28:00 GMT', $headers['last-modified'] ?? NULL );
+		self::assertArrayNotHasKey( 'content-length', $headers );
+	}
+
+	public function testIfNoneMatchUsesWeakComparisonAndSupportsWildcard(): void
+	{
+		[$status] = $this->call( 'cached', requestHeaders: ['If-None-Match' => 'W/"v1"'] );
+		self::assertSame( 304, $status );
+
+		[$status] = $this->call( 'cached', requestHeaders: ['If-None-Match' => '"other", "v1"'] );
+		self::assertSame( 304, $status );
+
+		[$status] = $this->call( 'cached', requestHeaders: ['If-None-Match' => '*, "v1"'] );
+		self::assertSame( 200, $status );
+
+		[$status] = $this->call( 'cached', requestHeaders: ['If-None-Match' => '*'] );
+		self::assertSame( 304, $status );
+	}
+
+	public function testHeadRequestUsesConditionalValidators(): void
+	{
+		[$status, $body] = $this->call(
+			'cached',
+			method: 'HEAD',
+			requestHeaders: ['If-None-Match' => '"v1"']
+		);
+		self::assertSame( 304, $status );
+		self::assertSame( '', $body );
+	}
+
+	public function testIfNoneMatchTakesPrecedenceOverIfModifiedSince(): void
+	{
+		[$status, $body] = $this->call(
+			'cached',
+			requestHeaders: [
+				'If-None-Match' => '"other"',
+				'If-Modified-Since' => 'Thu, 22 Oct 2015 07:28:00 GMT',
+			]
+		);
+		self::assertSame( 200, $status );
+		self::assertSame( ['version' => 1], json_decode( $body, TRUE ) );
+	}
+
+	public function testIfModifiedSinceReturnsNotModifiedForCurrentRepresentation(): void
+	{
+		[$status, $body] = $this->call(
+			'cached',
+			requestHeaders: ['If-Modified-Since' => 'Wed, 21 Oct 2015 07:28:00 GMT']
+		);
+		self::assertSame( 304, $status );
+		self::assertSame( '', $body );
+
+		[$status] = $this->call(
+			'cached',
+			requestHeaders: ['If-Modified-Since' => 'Tue, 20 Oct 2015 07:28:00 GMT']
+		);
+		self::assertSame( 200, $status );
+	}
+
+	public function testConditionalCacheDoesNotChangePostResponseToNotModified(): void
+	{
+		[$status, $body] = $this->call(
+			'cached',
+			path: '/errors/cached',
+			method: 'POST',
+			requestHeaders: ['If-None-Match' => '"v1"']
+		);
+		self::assertSame( 200, $status );
+		self::assertSame( ['version' => 1], json_decode( $body, TRUE ) );
+	}
+
+	public function testResetContentSuppressesBody(): void
+	{
+		[$status, $body]	= $this->call( 'resetContent' );
+		self::assertSame( 205, $status );
+		self::assertSame( '', $body );
+	}
+
 	public function testNullResultIsNoContent(): void
 	{
 		[$status, $body]	= $this->call( 'nothing' );
@@ -64,6 +361,22 @@ class ServerTest extends TestCase
 			self::assertStringNotContainsString( 'secret', $body );
 			self::assertStringNotContainsString( '.php', $body );
 		}
+	}
+
+	public function testOutputFromFailedControllerIsDiscarded(): void
+	{
+		[$status, $body] = $this->call( 'outputException' );
+		self::assertSame( 500, $status );
+		self::assertSame( ['error' => ['status' => 500, 'message' => 'Internal Server Error']], json_decode( $body, TRUE ) );
+		self::assertStringNotContainsString( 'partial output', $body );
+	}
+
+	public function testOutputFromSuccessfulControllerIsRejected(): void
+	{
+		[$status, $body] = $this->call( 'output' );
+		self::assertSame( 500, $status );
+		self::assertSame( ['error' => ['status' => 500, 'message' => 'Internal Server Error']], json_decode( $body, TRUE ) );
+		self::assertStringNotContainsString( 'unexpected output', $body );
 	}
 
 	public function testExposeErrorsForDevelopment(): void
@@ -171,16 +484,14 @@ class ServerTest extends TestCase
 
 	public function testParseAcceptHeader(): void
 	{
-		$server	= ( new ReflectionClass( Server::class ) )->newInstanceWithoutConstructor();
-		$method	= new ReflectionMethod( Server::class, 'parseAcceptHeader' );
 		self::assertSame( [
 			'text/html'			=> 1.0,
 			'application/xml'	=> 1.0,
 			'text/css'			=> 1.0,
 			'text/xml'			=> 1.0,
-			'application/*'	=> 1.0,
+			'application/*'		=> 1.0,
 			'*/*'				=> 0.8,
-		], $method->invoke( $server, 'application/*, */*;q=0.8, text/html;level=1, Application/XML, text/css, text/xml;q=1.0, invalid' ) );
+		], (new ContentNegotiator())->parseAcceptHeader( 'application/*, */*;q=0.8, text/html;level=1, Application/XML, text/css, text/xml;q=1.0, invalid' ) );
 	}
 
 	public function testForceMimeTypeWithoutAcceptHeader(): void
@@ -265,10 +576,19 @@ class ServerTest extends TestCase
 		self::assertSame( 'nosniff', $headers['x-content-type-options'] ?? NULL );
 	}
 
+	public function testConfiguredResponseHeadersAndCorsHeaders(): void
+	{
+		[, , $headers]	= $this->call( 'ok', ['responseHeaders' => ['X-Request-Policy' => 'safe']] );
+		self::assertSame( 'safe', $headers['x-request-policy'] ?? NULL );
+		self::assertSame( '*', $headers['access-control-allow-origin'] ?? NULL );
+		self::assertSame( 'GET,POST,PUT,DELETE,OPTIONS', $headers['access-control-allow-methods'] ?? NULL );
+		self::assertSame( 'authorization', $headers['access-control-allow-headers'] ?? NULL );
+	}
+
 	public function testErrorFormatterWithMessagesByStatus(): void
 	{
 		$setup	= static function( Server $server ): void {
-			$server->setErrorFormatter( new \CeusMedia\REST\Server\ErrorFormatter( [500 => 'Interner Fehler.'] ) );
+		$server->setErrorFormatter( new \CeusMedia\REST\Server\Response\ErrorFormatter( [500 => 'Interner Fehler.'] ) );
 		};
 		[$status, $body]	= $this->call( 'exception', [], NULL, $setup );
 		self::assertSame( 500, $status );
@@ -278,9 +598,22 @@ class ServerTest extends TestCase
 		self::assertSame( 'Field "name" is missing', $this->decode( $body )['error']['message'] ?? NULL );
 	}
 
+	public function testInputValidationReturnsStructuredFieldErrors(): void
+	{
+		[$status, $body] = $this->call( 'invalidInput' );
+		self::assertSame( 422, $status );
+		self::assertSame( [
+			'error' => [
+				'status' => 422,
+				'message' => 'Validation failed',
+				'fields' => ['email' => ['Must be a valid email address.']],
+			],
+		], json_decode( $body, TRUE ) );
+	}
+
 	public function testOwnErrorFormatGetsSafeMessageAndException(): void
 	{
-		$formatter	= new class implements \CeusMedia\REST\Server\ErrorFormatterInterface {
+		$formatter	= new class implements \CeusMedia\REST\Server\Response\ErrorFormatterInterface {
 			public function format( int $status, string $message, ?Throwable $exception = NULL ): array
 			{
 				return ['code' => 'e'.$status, 'text' => $message, 'type' => NULL !== $exception ? get_class( $exception ) : NULL];
@@ -301,7 +634,7 @@ class ServerTest extends TestCase
 
 	public function testFailingErrorFormatterFallsBackToText(): void
 	{
-		$formatter	= new class implements \CeusMedia\REST\Server\ErrorFormatterInterface {
+		$formatter	= new class implements \CeusMedia\REST\Server\Response\ErrorFormatterInterface {
 			public function format( int $status, string $message, ?Throwable $exception = NULL ): array
 			{
 				throw new LogicException( 'broken formatter' );
@@ -326,11 +659,12 @@ class ServerTest extends TestCase
 
 	/**
 	 *	@return		array{int, string, array<string,string>}		Status, body and headers (lower case names)
+	 *	@param	array<string,string>	$requestHeaders
 	 */
-	private function call( string $action, array $options = [], ?string $path = NULL, ?callable $setup = NULL, ?string $accept = 'application/json', bool $clearEnvironment = TRUE ): array
+	private function call( string $action, array $options = [], ?string $path = NULL, ?callable $setup = NULL, ?string $accept = 'application/json', bool $clearEnvironment = TRUE, string $method = 'GET', array $requestHeaders = [] ): array
 	{
 		$path	??= '/errors/'.$action;
-		foreach( ['HTTP_HOST' => 'localhost', 'REQUEST_METHOD' => 'GET', 'REQUEST_URI' => $path, 'SCRIPT_NAME' => '/index.php', 'HTTP_ACCEPT' => $accept] as $key => $value ){
+		foreach( ['HTTP_HOST' => 'localhost', 'REQUEST_METHOD' => $method, 'REQUEST_URI' => $path, 'SCRIPT_NAME' => '/index.php', 'HTTP_ACCEPT' => $accept] as $key => $value ){
 			if( NULL === $value ){
 				putenv( $key );
 				unset( $_SERVER[$key] );
@@ -346,14 +680,20 @@ class ServerTest extends TestCase
 		$level	= ob_get_level();
 		$server	= new Server( $options + ['forceMimeType' => 'application/json'] );
 		$source	= new MemorySource();
-		foreach( ['ok', 'nothing', 'notice', 'exception', 'typeError', 'clientError'] as $name ){
+		foreach( ['ok', 'output', 'created', 'accepted', 'cached', 'notModified', 'resetContent', 'nothing', 'notice', 'exception', 'outputException', 'typeError', 'clientError', 'invalidInput'] as $name ){
 			$route	= new Route( '/errors/'.$name, 'GET' );
 			$route->setController( 'Controller_Errors' );
 			$route->setAction( $name );
 			$route->setMeta( ['failureLimit' => 'test'] );
 			$source->routes[]	= $route;
 		}
+		$postCacheRoute	= new Route( '/errors/cached', 'POST' );
+		$postCacheRoute->setController( 'Controller_Errors' );
+		$postCacheRoute->setAction( 'cached' );
+		$source->routes[]	= $postCacheRoute;
 		$server->addRouterRegistrySource( $source );
+		foreach( $requestHeaders as $name => $value )
+			$server->getRequest()->addHeader( new HeaderField( $name, $value ) );
 		if( NULL !== $setup )
 			$setup( $server );
 
@@ -370,7 +710,7 @@ class ServerTest extends TestCase
 				continue;
 			$name	= $field->getName();
 			$value	= $field->getValue();
-			$headers[strtolower( $name )]	= (string) $value;
+			$headers[strtolower( $name )]	= is_scalar( $value ) ? (string) $value : '';
 		}
 		return [$status, $body, $headers];
 	}

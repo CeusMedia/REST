@@ -29,7 +29,6 @@ namespace CeusMedia\REST\Server\AccessCheck;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\HydrogenFramework\Environment as FrameworkEnvironment;
-use CeusMedia\REST\Server\AbstractAccessCheck;
 use CeusMedia\REST\Server\Context;
 use CeusMedia\Router\Log;
 
@@ -61,10 +60,12 @@ class Auth extends AbstractAccessCheck
 	 *	Accepts "Authorization: Bearer <token>" (also the former "<name>=<token>" and Basic auth password).
 	 *	@param		HttpRequest		$request
 	 *	@return		string			Empty if granted, otherwise reason
+	 *	@phpstan-impure
 	 */
 	public function perform( HttpRequest $request ): string
 	{
 		Log::debug( 'AccessCheck: Auth: perform' );
+		/** @var list<non-empty-string> $tokens */
 		$tokens	= array_values( array_filter( (array) $this->options['tokens'], static fn( $token ): bool => is_string( $token ) && '' !== $token ) );
 		if( [] === $tokens ){
 			Log::error( 'AccessCheck: Auth: no tokens configured, access denied' );

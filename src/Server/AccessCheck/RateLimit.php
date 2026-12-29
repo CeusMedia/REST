@@ -30,7 +30,6 @@ declare(strict_types=1);
 namespace CeusMedia\REST\Server\AccessCheck;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
-use CeusMedia\REST\Server\AccessResult;
 use CeusMedia\Router\Log;
 use CeusMedia\Router\Route;
 use Closure;
@@ -66,7 +65,7 @@ class RateLimit implements AccessCheckInterface
 	 *	@param	array<string,array<int|string,int>>		$limits			Group => [limit, period in seconds] or ['limit' => …, 'period' => …]
 	 *	@param	string|NULL								$defaultGroup	Group for routes without meta, NULL: not limited
 	 *	@param	string									$metaKey		Route meta key of the group
-	 *	@param	(callable(): int)|NULL					$clock		Returns the current Unix time (tests)
+	 *	@param	(callable(): int)|NULL					$clock			Returns the current Unix time (tests)
 	 */
 	public function __construct(
 		protected CacheInterface $cache,

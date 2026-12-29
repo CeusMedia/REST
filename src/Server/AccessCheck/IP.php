@@ -29,7 +29,6 @@ namespace CeusMedia\REST\Server\AccessCheck;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\HydrogenFramework\Environment as FrameworkEnvironment;
-use CeusMedia\REST\Server\AbstractAccessCheck;
 use CeusMedia\REST\Server\Context;
 use CeusMedia\Router\Log;
 
@@ -62,6 +61,7 @@ class IP extends AbstractAccessCheck
 	 *	The client IP respects trusted proxies, see Net\HTTP\Request::setTrustedProxies().
 	 *	@param		HttpRequest		$request
 	 *	@return		string			Empty if granted, otherwise reason
+	 *	@phpstan-impure
 	 */
 	public function perform( HttpRequest $request ): string
 	{

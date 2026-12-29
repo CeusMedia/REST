@@ -31,7 +31,6 @@ namespace CeusMedia\REST\Server\AccessCheck;
 
 use CeusMedia\Common\Alg\Obj\MethodFactory;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
-use CeusMedia\REST\Server\AccessResult;
 use CeusMedia\Router\Route;
 use ReflectionException;
 

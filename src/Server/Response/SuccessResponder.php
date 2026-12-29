@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- *	Interface for applications to tell the roles of a request.
+ *	...
  *
  *	Copyright (c) 2026 Christian Würker (ceusmedia.de)
  *
@@ -21,32 +21,54 @@ declare(strict_types=1);
  *
  *	@category		Library
  *	@package		CeusMedia_REST_Server
- *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
+ *	@author		Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
 
-namespace CeusMedia\REST\Server;
+namespace CeusMedia\REST\Server\Response;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
+use CeusMedia\REST\Server\Format\FormatInterface;
+use CeusMedia\Router\Log;
 
 /**
- *	Implemented by applications (sessions, tokens, ...) and used by AccessCheck\RouteAccess.
+ *	Prepares successful route responses.
  *
  *	@category		Library
  *	@package		CeusMedia_REST_Server
- *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
+ *	@author		Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-interface AuthenticatorInterface
+class SuccessResponder
 {
 	/**
-	 *	Returns the roles of the requesting client, an empty list if it is not authenticated.
-	 *	@param		HttpRequest		$request
-	 *	@return		array<int,string>
+	 *	Builds a successful response, including bodyless responses.
+	 *	@param object|array|string|int|float|bool|null $result
 	 */
-	public function getRoles( HttpRequest $request ): array;
+	public function prepareResponse(
+		HttpRequest $request,
+		HttpResponse $response,
+		mixed $result,
+		FormatInterface $format,
+		string $buffer,
+		ResponseBodyHandler $responseBodyHandler
+	): void
+	{
+		$status	= $responseBodyHandler->getStatusCode( $response );
+		if( NULL === $result || 304 === $status ){
+			//  preserve an explicit status (e.g. 202); otherwise NULL means no content
+			if( 200 === $status )
+				$response->setStatus( 204 );
+			$responseBodyHandler->setBody( $request, $response, '' );
+			return;
+		}
+		Log::debug( 'REST Server: handleRequest: result:', $result );
+		$content	= $format->transform( $response, $result );
+		$responseBodyHandler->setBody( $request, $response, $content.$buffer );
+	}
 }

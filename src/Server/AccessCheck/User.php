@@ -30,7 +30,6 @@ namespace CeusMedia\REST\Server\AccessCheck;
 use CeusMedia\Common\FS\File\JSON\Reader as JsonReader;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\HydrogenFramework\Environment as FrameworkEnvironment;
-use CeusMedia\REST\Server\AbstractAccessCheck;
 use CeusMedia\REST\Server\Context;
 use CeusMedia\Router\Log;
 
@@ -60,6 +59,7 @@ class User extends AbstractAccessCheck
 	 *	Plain text passwords still work but are deprecated.
 	 *	@param		HttpRequest		$request
 	 *	@return		string			Empty if granted, otherwise reason (always the same for the client)
+	 *	@phpstan-impure
 	 */
 	public function perform( HttpRequest $request ): string
 	{
@@ -74,20 +74,16 @@ class User extends AbstractAccessCheck
 		$data	= JsonReader::load( $filePath, TRUE );
 		if( !is_array( $data ) )
 			return 'Access denied';
-		/** @var array<string,object{password: string, enabled: bool}> $users */
+		/** @var array<string,array{password: string, enabled: bool}> $users */
 		$users	= [];
 		foreach( $data as $key => $value ){
 			if( !is_string( $key ) || !is_array( $value ) )
 				continue;
-			if( isset( $value['disabled'] ) ){
-				unset( $value['disabled'] );
-				$value['enabled']	= FALSE;
-			}
 			$password	= $value['password'] ?? '';
 			$enabled	= $value['enabled'] ?? TRUE;
-			$users[$key]	= (object) [
+			$users[$key]	= [
 				'password'	=> is_string( $password ) ? $password : '',
-				'enabled'	=> (bool) $enabled,
+				'enabled'	=> !isset( $value['disabled'] ) && (bool) $enabled,
 			];
 		}
 		$username		= $_SERVER['PHP_AUTH_USER'] ?? '';
@@ -98,7 +94,7 @@ class User extends AbstractAccessCheck
 			return 'Access denied';
 
 		$user		= $users[$givenUsername] ?? NULL;
-		$stored		= NULL !== $user ? $user->password : '';
+		$stored		= NULL !== $user ? $user['password'] : '';
 		$isHash		= NULL !== password_get_info( $stored )['algo'];
 		//  verify also for unknown users, so the response time reveals nothing
 		$valid		= $isHash
@@ -106,7 +102,7 @@ class User extends AbstractAccessCheck
 			: ( '' !== $stored && hash_equals( $stored, $givenPassword ) );
 		if( NULL !== $user && !$isHash && '' !== $stored )
 			Log::warn( 'AccessCheck: User: plain text password for "'.$givenUsername.'" is deprecated, use password_hash()' );
-		if( NULL === $user || !$user->enabled || !$valid ){
+		if( NULL === $user || !$user['enabled'] || !$valid ){
 			Log::debug( '> Access denied for user: '.$givenUsername );
 			return 'Access denied';
 		}

@@ -30,7 +30,6 @@ declare(strict_types=1);
 namespace CeusMedia\REST\Server\AccessCheck;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
-use CeusMedia\REST\Server\AccessResult;
 use CeusMedia\Router\Route;
 
 /**

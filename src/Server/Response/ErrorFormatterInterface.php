@@ -20,14 +20,14 @@ declare(strict_types=1);
  *	along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  *	@category		Library
- *	@package		CeusMedia_REST_Server
+ *	@package		CeusMedia_REST_Server_Response
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
 
-namespace CeusMedia\REST\Server;
+namespace CeusMedia\REST\Server\Response;
 
 use Throwable;
 
@@ -36,7 +36,7 @@ use Throwable;
  *	Set via Server::setErrorFormatter() to change structure or texts, e.g. to translate messages.
  *
  *	@category		Library
- *	@package		CeusMedia_REST_Server
+ *	@package		CeusMedia_REST_Server_Response
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3

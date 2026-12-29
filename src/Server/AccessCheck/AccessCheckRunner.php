@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- *	Default builder of error response bodies.
+ *	Runs registered access checks.
  *
  *	Copyright (c) 2026 Christian Würker (ceusmedia.de)
  *
@@ -21,52 +21,47 @@ declare(strict_types=1);
  *
  *	@category		Library
  *	@package		CeusMedia_REST_Server
- *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
+ *	@author		Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
 
-namespace CeusMedia\REST\Server;
+namespace CeusMedia\REST\Server\AccessCheck;
 
-use Throwable;
+use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use CeusMedia\Router\Route;
 
 /**
- *	Default error response body: {"error":{"status":404,"message":"..."}}.
- *	Extend and override format() or getMessage() to change structure or texts.
+ *	Runs registered access checks.
  *
  *	@category		Library
  *	@package		CeusMedia_REST_Server
- *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
+ *	@author		Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2026 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-class ErrorFormatter implements ErrorFormatterInterface
+class AccessCheckRunner
 {
-	/**
-	 *	@param		array<int,string>	$messages		Texts by HTTP status, replacing the given message (e.g. translations)
-	 */
-	public function __construct( protected array $messages = [] )
+	/** @var list<AccessCheckInterface> */
+	private array $accessChecks	= [];
+
+	public function add( AccessCheckInterface $accessCheck ): void
 	{
+		$this->accessChecks[]	= $accessCheck;
 	}
 
 	/**
-	 *	@param		int				$status
-	 *	@param		string			$message
-	 *	@param		Throwable|NULL	$exception
-	 *	@return		array<string,mixed>
+	 *	Runs checks in registration order and throws on the first denial.
 	 */
-	public function format( int $status, string $message, ?Throwable $exception = NULL ): array
+	public function check( HttpRequest $request, Route $route ): void
 	{
-		return ['error' => [
-			'status'	=> $status,
-			'message'	=> $this->getMessage( $status, $message ),
-		]];
+		foreach( $this->accessChecks as $accessCheck ){
+			$result	= $accessCheck->check( $request, $route );
+			if( !$result->isAllowed() )
+				throw new AccessDeniedException( $result->getMessage(), $result->getStatus(), $result->getHeaders() );
+		}
 	}
 
-	protected function getMessage( int $status, string $message ): string
-	{
-		return $this->messages[$status] ?? $message;
-	}
 }

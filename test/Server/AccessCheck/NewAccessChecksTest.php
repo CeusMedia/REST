@@ -3,10 +3,10 @@ declare(strict_types=1);
 
 use CeusMedia\Cache\Adapter\Memory as MemoryCache;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use CeusMedia\REST\Server\AccessCheck\AuthenticatorInterface;
 use CeusMedia\REST\Server\AccessCheck\Origin;
 use CeusMedia\REST\Server\AccessCheck\RateLimit;
 use CeusMedia\REST\Server\AccessCheck\RouteAccess;
-use CeusMedia\REST\Server\AuthenticatorInterface;
 use CeusMedia\Router\Route;
 use PHPUnit\Framework\TestCase;
 

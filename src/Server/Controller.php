@@ -1,4 +1,5 @@
 <?php
+declare(strict_types=1);
 /**
  *	...
  *
@@ -27,6 +28,11 @@
 namespace CeusMedia\REST\Server;
 
 use CeusMedia\HydrogenFramework\Environment as FrameworkEnvironment;
+use CeusMedia\REST\Server\Request\JsonRequestBody;
+use CeusMedia\REST\Server\Validation\InputValidator;
+use CeusMedia\REST\Server\Validation\ValidationException;
+use DateTimeInterface;
+use InvalidArgumentException;
 
 /**
  *	...
@@ -45,6 +51,49 @@ class Controller
 	public function __construct( Context|FrameworkEnvironment $context )
 	{
 		$this->resources	= $context;
+	}
+
+	/**
+	 *	Reads the request body as a JSON object or array.
+	 *	@param	bool	$required	Whether an empty body is a bad request.
+	 *	@return	array<array-key,mixed>
+	 *	@throws	InvalidArgumentException	If the body is missing, invalid JSON, or has an unsupported content type.
+	 */
+	protected function getJsonBody( bool $required = TRUE ): array
+	{
+		$request	= $this->resources->getRequest();
+		$header		= $request->getHeader( 'Content-Type', FALSE );
+		$value		= NULL !== $header ? $header->getValue() : NULL;
+		$contentType	= is_string( $value ) ? $value : NULL;
+		return JsonRequestBody::decode( $request->getRawPostData(), $contentType, $required );
+	}
+
+	/**
+	 *	Validates input with field rules and throws a 422 exception on failure.
+	 *	@param	array<string,mixed>					$input
+	 *	@param	array<string,array<string,mixed>>	$rules
+	 *	@return	array<string,mixed>
+	 *	@throws	InvalidArgumentException	If the rule configuration is invalid.
+	 *	@throws	ValidationException	If one or more fields are invalid.
+	 */
+	protected function validateInput( array $input, array $rules ): array
+	{
+		$errors	= InputValidator::validate( $input, $rules );
+		if( [] !== $errors )
+			throw new ValidationException( $errors );
+		return $input;
+	}
+
+	/**
+	 *	Adds an HTTP response header without replacing existing values.
+	 *	@param	string			$name
+	 *	@param	string|int|float	$value
+	 *	@return	static
+	 */
+	protected function addResponseHeader( string $name, string|int|float $value ): static
+	{
+		$this->resources->getResponse()->addHeaderPair( $name, $value );
+		return $this;
 	}
 
 	/**
@@ -87,5 +136,63 @@ class Controller
 				$response->addHeaderPair( 'Link', $path.$args.'; rel=LAST' );
 			}
 		}
+	}
+
+	/**
+	 *	Sets or replaces an HTTP response header.
+	 *	@param	string			$name
+	 *	@param	string|int|float	$value
+	 *	@return	static
+	 */
+	protected function setResponseHeader( string $name, string|int|float $value ): static
+	{
+		$this->resources->getResponse()->setHeader( $name, $value );
+		return $this;
+	}
+
+	/**
+	 *	Sets an entity tag from its opaque value; quotes are added automatically.
+	 *	@param	string	$value	Entity tag value, without quotes.
+	 *	@param	bool	$weak	Whether to mark the entity tag as weak.
+	 *	@return	static
+	 *	@throws	InvalidArgumentException	If the entity tag contains invalid characters.
+	 */
+	protected function setResponseETag( string $value, bool $weak = FALSE ): static
+	{
+		if( 1 !== preg_match( '/^[\x21\x23-\x7E\x80-\xFF]*$/D', $value ) )
+			throw new InvalidArgumentException( 'ETag value contains invalid characters' );
+		$etag	= ( $weak ? 'W/' : '' ).'"'.$value.'"';
+		return $this->setResponseHeader( 'ETag', $etag );
+	}
+
+	/**
+	 *	Sets the Last-Modified header in HTTP-date format.
+	 *	@param	DateTimeInterface	$lastModified
+	 *	@return	static
+	 */
+	protected function setResponseLastModified( DateTimeInterface $lastModified ): static
+	{
+		return $this->setResponseHeader( 'Last-Modified', gmdate( DATE_RFC7231, $lastModified->getTimestamp() ) );
+	}
+
+	/**
+	 *	Sets the Cache-Control response header.
+	 *	@param	string	$value
+	 *	@return	static
+	 */
+	protected function setResponseCacheControl( string $value ): static
+	{
+		return $this->setResponseHeader( 'Cache-Control', $value );
+	}
+
+	/**
+	 *	Sets the HTTP status of the response.
+	 *	@param	int	$status
+	 *	@return	static
+	 */
+	protected function setResponseStatus( int $status ): static
+	{
+		$this->resources->getResponse()->setStatus( $status );
+		return $this;
 	}
 }

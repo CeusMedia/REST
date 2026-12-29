@@ -1,4 +1,5 @@
-<?php /** @noinspection PhpMultipleClassDeclarationsInspection */
+<?php
+declare(strict_types=1);
 
 /**
  *	...
@@ -19,37 +20,34 @@
  *	along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  *	@category		Library
- *	@package		CeusMedia_REST
+ *	@package		CeusMedia_REST_Server
  *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
  *	@copyright		2007-2023 Christian Würker
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-namespace CeusMedia\REST\Server;
+namespace CeusMedia\REST\Server\Validation;
 
-use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
-use CeusMedia\HydrogenFramework\Environment as FrameworkEnvironment;
+use RuntimeException;
 
 /**
- *	...
- *
- *	@category		Library
- *	@package		CeusMedia_REST
- *	@author			Christian Würker <christian.wuerker@ceusmedia.de>
- *	@copyright		2007-2023 Christian Würker
- *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
- *	@link			https://github.com/CeusMedia/REST
+ *	Carries field-level input validation errors for an HTTP 422 response.
  */
-abstract class AbstractAccessCheck
+class ValidationException extends RuntimeException
 {
-	protected Context|FrameworkEnvironment $context;
-	protected array $options	= [];
-
-	public function __construct( Context|FrameworkEnvironment $context, array $options = [] )
+	/**
+	 *	@param	array<string,list<string>>	$errors
+	 */
+	public function __construct( private readonly array $errors, string $message = 'Validation failed' )
 	{
-		$this->context	= $context;
-		$this->options	= $options;
+		parent::__construct( $message, 422 );
 	}
 
-	abstract public function perform( HttpRequest $request ): string;
+	/**
+	 *	@return	array<string,list<string>>
+	 */
+	public function getErrors(): array
+	{
+		return $this->errors;
+	}
 }
