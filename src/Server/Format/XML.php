@@ -60,7 +60,8 @@ class XML extends AbstractFormat implements FormatInterface
 	 */
 	public function transform( HttpResponse $response, object|array|string|int|float|bool $content ): string
 	{
+		$data	= $this->reduceToPublicData( $content );
 		$response->addHeaderPair( 'Content-Type', $this->contentType );
-		return serialize( $content );
+		return serialize( $data );
 	}
 }

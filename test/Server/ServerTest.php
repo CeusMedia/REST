@@ -13,6 +13,8 @@ use CeusMedia\REST\Server\Request\ContentNegotiator;
 use CeusMedia\REST\Server\Response\ResponseObserverInterface as IndependentResponseObserverInterface;
 use CeusMedia\Router\Registry\Source\Memory as MemorySource;
 use CeusMedia\Router\Route;
+use CeusMedia\Cache\Adapter\Memory as MemoryCache;
+use CeusMedia\REST\Server\AccessCheck\RateLimit;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__.'/Fixture/Controller_Errors.php';
@@ -598,6 +600,32 @@ class ServerTest extends TestCase
 		self::assertSame( 'Field "name" is missing', $this->decode( $body )['error']['message'] ?? NULL );
 	}
 
+	public function testRateLimitCoversRequestsWithoutRoute(): void
+	{
+		foreach( [[404, 'GET', '/unknown'], [405, 'DELETE', '/errors/ok'], [204, 'OPTIONS', '/errors/ok']] as [$expected, $method, $path] ){
+			$check	= new RateLimit( new MemoryCache( NULL ), ['api' => [2, 3600]], 'api', 'rateLimit', static fn(): int => 1_000_000_040 );
+			$setup	= static function( Server $server ) use ( $check ): void {
+				$server->addAccessCheck( $check );
+			};
+			$statuses	= [];
+			$headers	= [];
+			for( $i = 0; $i < 3; $i++ )
+				[$statuses[], , $headers]	= $this->call( 'ok', path: $path, method: $method, setup: $setup );
+			self::assertSame( [$expected, $expected, 429], $statuses );
+			self::assertArrayHasKey( 'retry-after', $headers );
+
+			[$status]	= $this->call( 'ok', setup: $setup );
+			self::assertSame( 200, $status, 'counter of routed requests is not affected' );
+		}
+	}
+
+	public function testInputValidationReturnsFieldsWithRulesOnly(): void
+	{
+		[$status, $body] = $this->call( 'validInput' );
+		self::assertSame( 200, $status );
+		self::assertSame( ['name' => 'Eve', 'comment' => 'free text'], json_decode( $body, TRUE ) );
+	}
+
 	public function testInputValidationReturnsStructuredFieldErrors(): void
 	{
 		[$status, $body] = $this->call( 'invalidInput' );
@@ -680,7 +708,7 @@ class ServerTest extends TestCase
 		$level	= ob_get_level();
 		$server	= new Server( $options + ['forceMimeType' => 'application/json'] );
 		$source	= new MemorySource();
-		foreach( ['ok', 'output', 'created', 'accepted', 'cached', 'notModified', 'resetContent', 'nothing', 'notice', 'exception', 'outputException', 'typeError', 'clientError', 'invalidInput'] as $name ){
+		foreach( ['ok', 'output', 'created', 'accepted', 'cached', 'notModified', 'resetContent', 'nothing', 'notice', 'exception', 'outputException', 'typeError', 'clientError', 'validInput', 'invalidInput'] as $name ){
 			$route	= new Route( '/errors/'.$name, 'GET' );
 			$route->setController( 'Controller_Errors' );
 			$route->setAction( $name );

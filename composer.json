@@ -33,6 +33,9 @@
     "phpstan/phpstan-strict-rules": "2.*",
     "phpunit/phpunit": "13.*"
   },
+  "suggest": {
+    "ext-redis": "For AccessCheck\\RedisFailureStore, to limit failed logins safely with concurrent requests"
+  },
   "autoload": {
     "psr-4": {
       "CeusMedia\\REST\\": [

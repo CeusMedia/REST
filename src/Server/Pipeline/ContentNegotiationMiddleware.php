@@ -30,6 +30,16 @@ final class ContentNegotiationMiddleware implements MiddlewareInterface
 			formats: $this->formats,
 			defaultMimeType: $this->defaultMimeType
 		);
+		$requestContext->isFormatByAccept	= $this->contentNegotiator->dependsOnAcceptHeader(
+			$requestContext->formatByExtension,
+			$this->forceMimeType
+		);
 		$next( $requestContext );
+		//  after the controller, which may have set an own Vary header; errors are handled by ErrorResponder
+		$this->contentNegotiator->addVaryHeader(
+			$requestContext->response,
+			$requestContext->formatByExtension,
+			$this->forceMimeType
+		);
 	}
 }

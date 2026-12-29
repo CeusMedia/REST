@@ -46,6 +46,12 @@ use RuntimeException;
  */
 class Client
 {
+	/** Default seconds to wait for a connection, override by option CURLOPT_CONNECTTIMEOUT (or CURLOPT_CONNECTTIMEOUT_MS) */
+	public const int DEFAULT_CONNECT_TIMEOUT	= 10;
+
+	/** Default seconds for a whole request, override by option CURLOPT_TIMEOUT (or CURLOPT_TIMEOUT_MS), 0 for no limit */
+	public const int DEFAULT_TIMEOUT			= 60;
+
 	protected string $baseUri;
 	protected ?string $expectedFormat	= NULL;
 	protected array $options			= [];
@@ -80,6 +86,9 @@ class Client
 		$this->setCurlOption( CURLOPT_HEADER, FALSE );
 		$this->setCurlOption( CURLOPT_RETURNTRANSFER, TRUE );
 		$this->setCurlOption( CURLOPT_HEADERFUNCTION, $callbackHeaderFunction );
+		//  before given options, so these take precedence
+		$this->setCurlOption( CURLOPT_CONNECTTIMEOUT, self::DEFAULT_CONNECT_TIMEOUT );
+		$this->setCurlOption( CURLOPT_TIMEOUT, self::DEFAULT_TIMEOUT );
 		foreach( $this->options as $key => $value ){
 			$this->setCurlOption( (int) $key, $value );
 		}
@@ -108,6 +117,7 @@ class Client
 	{
 		if( count( $parameters ) > 0 )
 			$path	.= "?".$this->buildPostFields( $parameters );
+		$this->resetRequestBody();
 		$this->setCurlOption( CURLOPT_CUSTOMREQUEST, 'GET' );
 		$this->setCurlOption( CURLOPT_URL, $this->baseUri.$path );
 		return $this->handleRequest();
@@ -151,6 +161,7 @@ class Client
 	 */
 	public function delete( string $path ): object|array|string
 	{
+		$this->resetRequestBody();
 		$this->setCurlOption( CURLOPT_CUSTOMREQUEST, 'DELETE' );
 		$this->setCurlOption( CURLOPT_URL, $this->baseUri.$path );
 		return $this->handleRequest();
@@ -166,8 +177,6 @@ class Client
 	public function setBasicAuth( string $username, string $password ): self
 	{
 		if( strlen( trim( $username ) ) > 0 ){
-			$encoded	= base64_encode( $username . ':' . $password );
-			$this->requestHeaders[]	= 'Authentication: Basic ' . $encoded;
 			$this->setCurlOption( CURLOPT_HTTPAUTH, CURLAUTH_BASIC );
 			$this->setCurlOption( CURLOPT_USERPWD, $username . ':' . $password );
 		}
@@ -309,7 +318,8 @@ class Client
 				break;
 			case 'PHP':
 				$body	= [
-					'data'	=> unserialize( $body ),
+					//  no objects: a response must not be able to instantiate classes
+					'data'	=> unserialize( $body, ['allowed_classes' => FALSE] ),
 					'links'	=> $links,
 				];
 				break;
@@ -342,6 +352,18 @@ class Client
 			error_log( $message.PHP_EOL, 3, $this->logRequests );
 		}
 		return $this;
+	}
+
+	/**
+	 *	Drops the body of a former request, since the cURL handle is reused and would send it again.
+	 *	@access		protected
+	 *	@return		void
+	 */
+	protected function resetRequestBody(): void
+	{
+		unset( $this->setCurlOptions[CURLOPT_POSTFIELDS] );
+		//  switches the handle back to a request without body, the method is set by CURLOPT_CUSTOMREQUEST afterwards
+		curl_setopt( $this->handler, CURLOPT_HTTPGET, TRUE );
 	}
 
 	/**

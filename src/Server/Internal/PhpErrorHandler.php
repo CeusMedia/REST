@@ -31,6 +31,7 @@ namespace CeusMedia\REST\Server\Internal;
 
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
+use CeusMedia\REST\Server\Pipeline\RequestContext;
 use CeusMedia\REST\Server\Response\ErrorResponder;
 use CeusMedia\REST\Server\Response\ResponseEmitter;
 use CeusMedia\Router\Log;
@@ -48,6 +49,9 @@ use ErrorException;
  */
 class PhpErrorHandler
 {
+	/** Context of the current request, holds the format selected by a path extension */
+	private ?RequestContext $requestContext	= NULL;
+
 	/**
 	 * @param list<int> $nonFatalErrorLevels
 	 * @param list<int> $fatalErrorLevels
@@ -61,6 +65,12 @@ class PhpErrorHandler
 		private ErrorResponder $errorResponder,
 		private ResponseEmitter $responseEmitter
 	) {}
+
+	/** Sets the context of the request being handled, so fatal errors are answered in its format. */
+	public function setRequestContext( RequestContext $requestContext ): void
+	{
+		$this->requestContext	= $requestContext;
+	}
 
 	/** Registers this component as the PHP error and shutdown handler. */
 	public function register(): void
@@ -98,13 +108,14 @@ class PhpErrorHandler
 		error_log( sprintf( 'PHP fatal error: %s in %s:%d', $error['message'], $error['file'], $error['line'] ) );
 		while( ob_get_level() > 0 )
 			ob_end_clean();
+		$this->requestContext?->restoreCacheHeaders();
 		$this->errorResponder->prepareConfiguredError(
 			request: $this->request,
 			response: $this->response,
 			status: 500,
 			message: $this->exposeErrors ? $error['message'] : 'Internal Server Error',
 			exception: NULL,
-			formatByExtension: NULL
+			formatByExtension: $this->requestContext?->formatByExtension
 		);
 		$this->responseEmitter->emit( $this->response );
 	}

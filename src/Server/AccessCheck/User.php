@@ -96,10 +96,13 @@ class User extends AbstractAccessCheck
 		$user		= $users[$givenUsername] ?? NULL;
 		$stored		= NULL !== $user ? $user['password'] : '';
 		$isHash		= NULL !== password_get_info( $stored )['algo'];
-		//  verify also for unknown users, so the response time reveals nothing
-		$valid		= $isHash
-			? password_verify( $givenPassword, $stored )
-			: ( '' !== $stored && hash_equals( $stored, $givenPassword ) );
+		$valid		= !$isHash && '' !== $stored && hash_equals( $stored, $givenPassword );
+		if( !$valid ){
+			//  verify a hash for unknown users and wrong plain text passwords, too, so the response time
+			//  of a failed login does not reveal existing users; only the hash of the user itself grants access
+			$hash	= $isHash ? $stored : $this->getReferenceHash( $users );
+			$valid	= NULL !== $hash && password_verify( $givenPassword, $hash ) && $isHash;
+		}
 		if( NULL !== $user && !$isHash && '' !== $stored )
 			Log::warn( 'AccessCheck: User: plain text password for "'.$givenUsername.'" is deprecated, use password_hash()' );
 		if( NULL === $user || !$user['enabled'] || !$valid ){
@@ -107,5 +110,19 @@ class User extends AbstractAccessCheck
 			return 'Access denied';
 		}
 		return '';
+	}
+
+	/**
+	 *	Returns a password hash of the users file, since its algorithm and cost define the time of a hash check.
+	 *	Without any hash, all checks are equally fast and there is nothing to conceal.
+	 *	@param		array<string,array{password: string, enabled: bool}>	$users
+	 *	@return		string|NULL
+	 */
+	private function getReferenceHash( array $users ): ?string
+	{
+		foreach( $users as $user )
+			if( NULL !== password_get_info( $user['password'] )['algo'] )
+				return $user['password'];
+		return NULL;
 	}
 }

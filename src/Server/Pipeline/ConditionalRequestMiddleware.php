@@ -18,6 +18,8 @@ final class ConditionalRequestMiddleware implements MiddlewareInterface
 
 	public function process( RequestContext $requestContext, callable $next ): void
 	{
+		if( $requestContext->isFormatByAccept && NULL !== $requestContext->format )
+			$this->conditionalRequestEvaluator->addFormatToETag( $requestContext->response, $requestContext->format );
 		if( $this->conditionalRequestEvaluator->isNotModified(
 			$requestContext->request,
 			$requestContext->response,

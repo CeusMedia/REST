@@ -70,6 +70,8 @@ class Controller
 
 	/**
 	 *	Validates input with field rules and throws a 422 exception on failure.
+	 *	Returns fields having a rule only, so clients cannot smuggle in others, e.g. "isAdmin".
+	 *	Use an empty rule list to accept a field without validation. Contents of arrays are not validated.
 	 *	@param	array<string,mixed>					$input
 	 *	@param	array<string,array<string,mixed>>	$rules
 	 *	@return	array<string,mixed>
@@ -81,7 +83,7 @@ class Controller
 		$errors	= InputValidator::validate( $input, $rules );
 		if( [] !== $errors )
 			throw new ValidationException( $errors );
-		return $input;
+		return array_intersect_key( $input, $rules );
 	}
 
 	/**

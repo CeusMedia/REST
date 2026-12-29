@@ -35,6 +35,8 @@ final class ServerRuntime
 
 	private ServerKernel $serverKernel;
 
+	private PhpErrorHandler $phpErrorHandler;
+
 	/**
 	 * @param array<array-key,FormatInterface> $formats
 	 * @param list<int> $nonFatalErrorLevels
@@ -87,7 +89,7 @@ final class ServerRuntime
 			errorResponder: $this->errorResponder,
 			exposeErrors: $exposeErrors
 		);
-		(new PhpErrorHandler(
+		$this->phpErrorHandler	= new PhpErrorHandler(
 			nonFatalErrorLevels: $nonFatalErrorLevels,
 			fatalErrorLevels: $fatalErrorLevels,
 			exposeErrors: $exposeErrors,
@@ -95,12 +97,14 @@ final class ServerRuntime
 			response: $this->response,
 			errorResponder: $this->errorResponder,
 			responseEmitter: $responseEmitter
-		))->register();
+		);
+		$this->phpErrorHandler->register();
 	}
 
 	public function handleRequest(): HttpResponse
 	{
 		$requestContext	= RequestContext::fromHttp( $this->request, $this->response );
+		$this->phpErrorHandler->setRequestContext( $requestContext );
 		return $this->serverKernel->handle( $requestContext );
 	}
 

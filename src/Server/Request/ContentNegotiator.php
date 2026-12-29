@@ -30,6 +30,7 @@ namespace CeusMedia\REST\Server\Request;
 
 use CeusMedia\Common\Net\HTTP\Header\Field as HeaderField;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
+use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
 use CeusMedia\REST\Server\Format\FormatInterface;
 use CeusMedia\Router\Log;
 use RuntimeException;
@@ -46,6 +47,38 @@ use RuntimeException;
  */
 class ContentNegotiator
 {
+	/**
+	 *	Indicates whether one URL may be answered in several formats, chosen by the Accept header.
+	 *	Not so if the format is selected by path extension or forced.
+	 */
+	public function dependsOnAcceptHeader( ?FormatInterface $formatByExtension, ?string $forceMimeType ): bool
+	{
+		return NULL === $formatByExtension && '' === trim( $forceMimeType ?? '' );
+	}
+
+	/**
+	 *	Adds "Vary: Accept" if the format depends on the Accept header, so caches keep the formats of a URL apart.
+	 *	Not needed if the format is selected by path extension or forced. Existing Vary values are kept.
+	 *	@param	HttpResponse			$response
+	 *	@param	FormatInterface|NULL	$formatByExtension
+	 *	@param	string|NULL				$forceMimeType
+	 *	@return	void
+	 */
+	public function addVaryHeader( HttpResponse $response, ?FormatInterface $formatByExtension, ?string $forceMimeType ): void
+	{
+		if( !$this->dependsOnAcceptHeader( $formatByExtension, $forceMimeType ) )
+			return;
+		foreach( $response->getHeader( 'Vary', FALSE ) as $header ){
+			$value	= $header->getValue();
+			if( !is_string( $value ) )
+				continue;
+			$names	= array_map( static fn( string $name ): string => strtolower( trim( $name ) ), explode( ',', $value ) );
+			if( [] !== array_intersect( ['*', 'accept'], $names ) )
+				return;
+		}
+		$response->addHeaderPair( 'Vary', 'Accept' );
+	}
+
 	public function getAcceptHeaderValue( HttpRequest $request ): string
 	{
 		$headers	= $request->getHeadersByName( 'Accept' );

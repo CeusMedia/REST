@@ -29,6 +29,7 @@ declare(strict_types=1);
 
 namespace CeusMedia\REST\Server\AccessCheck;
 
+use CeusMedia\REST\Server\Response\PublicMessageInterface;
 use RuntimeException;
 
 /**
@@ -41,7 +42,7 @@ use RuntimeException;
  *	@license		http://www.gnu.org/licenses/gpl-3.0.txt GPL 3
  *	@link			https://github.com/CeusMedia/REST
  */
-class AccessDeniedException extends RuntimeException
+class AccessDeniedException extends RuntimeException implements PublicMessageInterface
 {
 	/**
 	 *	@param	string					$message

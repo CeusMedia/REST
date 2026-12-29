@@ -42,8 +42,9 @@ final class ServerKernelFactory
 	): ServerKernel {
 		return new ServerKernel(
 			middleware: [
+				new UnroutedAccessCheckMiddleware( $accessCheckRunner ),
 				new RequestPreparationMiddleware( $routeResolver, $router ),
-				new OptionsMiddleware( $optionsResponder, $routeResolver, $router, $responseBodyHandler ),
+				new OptionsMiddleware( $optionsResponder, $routeResolver, $router, $responseBodyHandler, $formats ),
 				new RoutingMiddleware( $routeResolver, $router, $formats ),
 				new AccessCheckMiddleware( $accessCheckRunner ),
 				new ContentNegotiationMiddleware( $contentNegotiator, $formats, $forceMimeType, $defaultMimeType ),

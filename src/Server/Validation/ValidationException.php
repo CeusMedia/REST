@@ -28,12 +28,13 @@ declare(strict_types=1);
  */
 namespace CeusMedia\REST\Server\Validation;
 
+use CeusMedia\REST\Server\Response\PublicMessageInterface;
 use RuntimeException;
 
 /**
  *	Carries field-level input validation errors for an HTTP 422 response.
  */
-class ValidationException extends RuntimeException
+class ValidationException extends RuntimeException implements PublicMessageInterface
 {
 	/**
 	 *	@param	array<string,list<string>>	$errors

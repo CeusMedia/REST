@@ -52,6 +52,40 @@ class PhpErrorHandlerTest extends TestCase
 		}
 	}
 
+	public function testFatalErrorIsAnsweredInFormatOfPathExtension(): void
+	{
+		$output	= $this->requestFatalError( '/fatal.json' );
+
+		self::assertJson( $output );
+		self::assertStringContainsString( '"status": 500', $output );
+		self::assertStringContainsString( 'fatalErrorFixture', $output );
+	}
+
+	public function testFatalErrorWithoutPathExtensionIsAnsweredInAcceptedFormat(): void
+	{
+		$output	= $this->requestFatalError( '/fatal' );
+
+		self::assertStringContainsString( 'fatalErrorFixture', $output );
+		self::assertFalse( json_validate( $output ), $output );
+	}
+
+	/** Requests a fatal error with Accept: text/html in an own process, since it ends the script. */
+	private function requestFatalError( string $path ): string
+	{
+		$process	= proc_open(
+			[PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', dirname( __DIR__ ).'/Fixture/fatal_error_server.php'],
+			[1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+			$pipes,
+			NULL,
+			['HTTP_HOST' => 'localhost', 'REQUEST_METHOD' => 'GET', 'REQUEST_URI' => $path, 'HTTP_ACCEPT' => 'text/html', 'XDEBUG_MODE' => 'off']
+		);
+		self::assertIsResource( $process );
+		$output	= (string) stream_get_contents( $pipes[1] );
+		fclose( $pipes[1] );
+		proc_close( $process );
+		return $output;
+	}
+
 	/** @param list<int> $nonFatalErrorLevels */
 	private function createHandler( array $nonFatalErrorLevels = [] ): PhpErrorHandler
 	{

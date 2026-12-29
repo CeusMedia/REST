@@ -4,6 +4,7 @@ declare(strict_types=1);
 use CeusMedia\Cache\Adapter\Memory as MemoryCache;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\REST\Server\AccessCheck\FailureLimit;
+use CeusMedia\REST\Server\AccessCheck\FailureStoreInterface;
 use CeusMedia\Router\Route;
 use PHPUnit\Framework\TestCase;
 
@@ -68,10 +69,66 @@ class FailureLimitTest extends TestCase
 		self::assertTrue( $check->check( $a, $this->route( 'auth' ) )->isAllowed(), 'groups are separate' );
 	}
 
+	public function testOpenAttemptsCountWithStore(): void
+	{
+		$store	= $this->createStore();
+		$check	= new FailureLimit( $store, ['auth' => [2, 60]] );
+		$route	= $this->route( 'auth' );
+		$requests	= [];
+		for( $i = 0; $i < 3; $i++ )
+			$requests[]	= $this->requestFrom( '198.51.100.1' );
+
+		self::assertTrue( $check->check( $requests[0], $route )->isAllowed() );
+		self::assertTrue( $check->check( $requests[1], $route )->isAllowed() );
+		$denied	= $check->check( $requests[2], $route );
+		self::assertSame( 429, $denied->getStatus(), 'both attempts are open' );
+		self::assertSame( ['Retry-After' => '7'], $denied->getHeaders() );
+
+		$check->observeResponse( $requests[2], $route, 429 );
+		self::assertSame( [2, 0], [$store->open, $store->failures], 'denied request does not settle attempts of others' );
+		$check->observeResponse( $requests[0], $route, 200 );
+		$check->observeResponse( $requests[1], $route, 401 );
+		self::assertSame( [0, 1], [$store->open, $store->failures] );
+		$check->observeResponse( $requests[1], $route, 200 );
+		self::assertSame( [0, 1], [$store->open, $store->failures], 'settled once only' );
+		self::assertTrue( $check->check( $this->requestFrom( '198.51.100.1' ), $route )->isAllowed() );
+	}
+
+	public function testFailureOfFormerCheckCountsWithStore(): void
+	{
+		$store	= $this->createStore();
+		$check	= new FailureLimit( $store, ['auth' => [2, 60]] );
+		$check->observeResponse( $this->requestFrom( '198.51.100.1' ), $this->route( 'auth' ), 403 );
+		self::assertSame( [0, 1], [$store->open, $store->failures] );
+	}
+
 	public function testRejectsInvalidConfig(): void
 	{
 		$this->expectException( InvalidArgumentException::class );
 		new FailureLimit( new MemoryCache( NULL ), ['auth' => [0, 60]] );
+	}
+
+	/** @return FailureStoreInterface&object{open: int, failures: int} */
+	private function createStore(): FailureStoreInterface
+	{
+		return new class implements FailureStoreInterface {
+			public int $open		= 0;
+			public int $failures	= 0;
+
+			public function reserve( string $key, int $limit, int $period ): string|int
+			{
+				if( $this->open + $this->failures >= $limit )
+					return 7;
+				$this->open++;
+				return 'token';
+			}
+
+			public function settle( string $key, string $token, int $period, bool $isFailure ): void
+			{
+				$this->open		-= 'token' === $token ? 1 : 0;
+				$this->failures	+= $isFailure ? 1 : 0;
+			}
+		};
 	}
 
 	/**

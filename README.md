@@ -163,7 +163,8 @@ flowchart TD
     Request[Incoming request] --> Observer[ResponseObserverMiddleware]
     Observer --> Errors[ErrorHandlingMiddleware]
     Errors --> Custom[Custom middleware<br/>in registration order]
-    Custom --> Preparation[Request preparation]
+    Custom --> Unrouted[UnroutedAccessCheckMiddleware<br/>checks 404, 405 and OPTIONS afterwards]
+    Unrouted --> Preparation[Request preparation]
     Preparation --> Options{Automatic OPTIONS response?}
     Options -- yes --> OptionsResponse[Prepare OPTIONS response]
     Options -- no --> Routing[Resolve route]
@@ -224,7 +225,7 @@ Extending `CeusMedia\REST\Server\Controller` gives access to it via `$this->reso
 | array, object, scalar | Controller-selected status (default `200 OK`), body in negotiated format |
 | `NULL` | `204 No Content`, unless the controller set another status |
 | throws `OutOfRangeException` | `404 Not Found` with its message |
-| throws exception with code `4xx` | that status with its message |
+| throws exception with code `4xx` | that status with its message (not for exceptions of installed packages, see [Error handling](#error-handling)) |
 | throws anything else | `500 Internal Server Error`, generic message, details logged |
 
 Controllers extending `CeusMedia\REST\Server\Controller` can set a status and headers before returning:
@@ -251,7 +252,7 @@ public function read(): array
 }
 ```
 
-`setResponseETag()` takes the opaque tag without quotes and adds them; pass `TRUE` as its second argument for a weak tag. The server compares `If-None-Match` using weak comparison (including tag lists and `*`) and, only when that header is absent, falls back to `If-Modified-Since`. A matching validator changes a `200` response to `304 Not Modified`, retains the validators and cache headers, and omits the body. The controller still runs so authorization and representation-specific logic are not bypassed. Cache policy is never enabled automatically; choose `Cache-Control` deliberately, especially for personalized responses. Use `Server::SECURE_RESPONSE_HEADERS` to apply `Cache-Control: no-store` to every response.
+`setResponseETag()` takes the opaque tag without quotes and adds them; pass `TRUE` as its second argument for a weak tag. If the format is negotiated by the `Accept` header, the server appends it to the tag (`"user-42-v3-json"`), since JSON and HTML of the same URL are different representations; with a path extension or `forceMimeType` the tag is sent as given. Consider this suffix if a controller compares `If-Match` on its own. The server compares `If-None-Match` using weak comparison (including tag lists and `*`) and, only when that header is absent, falls back to `If-Modified-Since`. A matching validator changes a `200` response to `304 Not Modified`, retains the validators and cache headers, and omits the body. The controller still runs so authorization and representation-specific logic are not bypassed. Cache policy is never enabled automatically; choose `Cache-Control` deliberately, especially for personalized responses. Use `Server::SECURE_RESPONSE_HEADERS` to apply `Cache-Control: no-store` to every response.
 
 #### JSON requests and input validation
 
@@ -270,6 +271,8 @@ public function create(): array
 	return ['id' => 42, 'name' => $data['name']];
 }
 ```
+
+`validateInput()` returns only fields having a rule, so additional fields like `isAdmin` cannot slip into your data; always use its result instead of the raw input. Give a field an empty rule list (`'comment' => []`) to accept it without validation. Contents of `array` fields are not validated.
 
 `getJsonBody()` accepts `application/json` and structured `application/*+json` media types, including parameters such as `charset=utf-8`; malformed JSON, a missing required body, and unsupported media types produce `400`, `400`, and `415` respectively. Pass `FALSE` to allow an empty body. The top-level JSON value must be an object or array. Supported validation rules are `required`, `type` (`string`, `integer`, `number`, `boolean`, `array`, or `email`), `min`, `max`, and strict `values`; `min`/`max` measure numeric values, Unicode string length, or array item count. `required` rejects missing, `null`, blank-string, and empty-array values; missing or `null` optional fields are ignored. Invalid fields throw `ValidationException` and return `422` with stable field messages:
 
@@ -319,6 +322,21 @@ A format can also be requested by extension: `/users.json`, `/users.html`, `/use
 and answer in this format, regardless of `Accept` header and `forceMimeType`.
 Paths matching a route by themselves (e.g. a route `/files/report.json`) are not affected.
 
+Responses negotiated by `Accept` carry `Vary: Accept`, so caches keep the formats of a URL apart. It is added to `Vary` values set by a controller
+and omitted if the format is chosen by extension or `forceMimeType`.
+
+Format HTML escapes everything, since data may contain user input. To send finished HTML, mark it explicitly – and escape user input within:
+
+```php
+use CeusMedia\REST\Server\Format\RawHtml;
+
+return new RawHtml( '<h1>'.htmlspecialchars( $user->name ).'</h1>' );
+```
+
+Objects of `CeusMedia\Common\UI\HTML\Tag` are sent as HTML, too. Other formats send `RawHtml` as string.
+
+In formats JSON, PHP and XML, objects returned by a controller are sent with their public properties or the result of `jsonSerialize()` only. In format PHP they arrive as arrays, not as instances of their class.
+
 Own formats implement `Server\Format\FormatInterface` and are enabled with their fully qualified class name (starting with `\`).
 
 ### Options
@@ -331,7 +349,7 @@ Own formats implement `Server\Format\FormatInterface` and are enabled with their
 | `routesFile` / `routesFolder` | `NULL` | Load routes from JSON file / folder |
 | `accessControl` | `allowOrigin: *`, … | CORS headers `Access-Control-Allow-Origin/-Methods/-Headers` |
 | `responseHeaders` | `[]` | Headers for every response, e.g. `Server::SECURE_RESPONSE_HEADERS` |
-| `exposeErrors` | `FALSE` | Show messages of internal errors (5xx) – **development only** |
+| `exposeErrors` | `FALSE` | Show messages of internal errors (5xx) and of installed packages – **development only** |
 | `classContext` | `Server\Context` | Context class handed to controllers, e.g. a Hydrogen environment |
 
 `Server::SECURE_RESPONSE_HEADERS` contains recommended values for APIs with personal data:
@@ -375,7 +393,7 @@ $server->addAccessCheck( new AccessCheck\Origin() );
 $server->addAccessCheck( new AccessCheck\RateLimit( $psr16Cache, ['auth' => [10, 60], 'api' => [600, 60]], 'api' ) );
 
 //  max. 20 failed requests (401, 403) per IP within 15 minutes on routes with meta "failureLimit": "auth"
-$server->addAccessCheck( new AccessCheck\FailureLimit( $psr16Cache, ['auth' => [20, 900]] ) );
+$server->addAccessCheck( new AccessCheck\FailureLimit( new AccessCheck\RedisFailureStore( $redis ), ['auth' => [20, 900]] ) );
 
 //  roles of the route against roles of the client; routes without own roles need "user"
 $server->addAccessCheck( new AccessCheck\RouteAccess( $authenticator, ['user'] ) );
@@ -404,9 +422,15 @@ Routes declare roles and meta information:
 | Check | Purpose | Denies with |
 |---|---|---|
 | `Origin` | Blocks cross-site writing requests (CSRF); optional list of allowed origins | `403` |
-| `RateLimit` | Requests per client IP and group in fixed windows, counters in any PSR-16 cache | `429` + `Retry-After` |
+| `RateLimit` | Requests per client IP and group in fixed windows, counters in any PSR-16 cache; also for requests without route | `429` + `Retry-After` |
 | `FailureLimit` | Failed requests (default `401`, `403`) per client IP and group – slows down brute force | `429` + `Retry-After` |
 | `RouteAccess` | Roles of the route against roles from your `AuthenticatorInterface`; meta `public` opens a route | `401` / `403` |
+
+`FailureLimit` needs an atomic store to be safe: `RedisFailureStore` takes a connected `\Redis` client (PHP extension `redis`) and optionally a key prefix. Requests in progress count until their status is known, so concurrent requests cannot exceed the limit; therefore, more simultaneous requests of one IP than the limit allows are denied with `429` and `Retry-After: 1`, even if they would succeed. If a request dies by a fatal error, its attempt stays counted until the period is over. If Redis is not available, requests are answered with `500`.
+A PSR-16 cache is accepted, too – even one using Redis –, but **does not stop concurrent attacks**, since failures are counted after the request. For other storages, implement `AccessCheck\FailureStoreInterface`.
+
+Requests without route – unknown paths (`404`), methods not allowed (`405`) and automatic `OPTIONS` responses – are checked only by access checks implementing `Server\AccessCheck\UnroutedAccessCheckInterface`, like `RateLimit`.
+There, they have the limit of the default group with an own counter, so CORS preflights do not use up the limit of the actual requests. Set another group by the argument `unroutedGroup`; without both, they are not limited.
 
 `$authenticator` is your implementation of `Server\AccessCheck\AuthenticatorInterface`:
 
@@ -456,8 +480,10 @@ Errors and denied requests are answered in the negotiated format with the same s
 ```
 
 - Internal errors (5xx) show a generic message; details go to the log. Use `exposeErrors` during development.
+- Client errors (4xx) show the message of the exception, if it was created by your application. Exceptions created within Composer's `vendor` folder keep their status, but show a generic message and are logged, since they may contain internal details like URLs of other services. If a package of yours has messages for clients, let its exceptions implement `Server\Response\PublicMessageInterface`. Mind that messages you copy into own exceptions are shown.
 - Notices, warnings and deprecations are logged and do not stop the request.
 - Fatal errors are caught on shutdown and answered with `500`.
+- Cache headers set by a controller are dropped if it throws, since they are meant for its result. Those of option `responseHeaders` are kept.
 
 To change the structure or translate the texts, set an error formatter:
 
@@ -477,7 +503,7 @@ $server->setErrorFormatter( new class implements Server\Response\ErrorFormatterI
 } );
 ```
 
-> **Note:** The message given to the formatter is safe to show (generic for 5xx).
+> **Note:** The message given to the formatter is safe to show (generic for 5xx and for exceptions of installed packages).
 > The exception is for inspection only – its message may contain internal details.
 
 ---
@@ -509,12 +535,15 @@ catch( Client\RequestException | Client\ResponseException $e ){
 | `post( $path, $data )` | `POST` with form data (array/object) or raw body (string) |
 | `put( $path, $data )` | `PUT` with form data |
 | `delete( $path )` | `DELETE` |
-| `expectFormat( $format )` | `JSON`, `HTML` or `PHP` – sets `Accept` and decodes the response |
+| `expectFormat( $format )` | `JSON`, `HTML` or `PHP` – sets `Accept` and decodes the response; objects in `PHP` responses are not instantiated |
 | `setBasicAuth( $user, $password )` | HTTP Basic authentication |
 | `addRequestHeader( $key, $value )` | Additional request header |
 | `setLogRequests( $file )` / `setLogErrors( $file )` | Log requests / errors to a file |
 
 cURL options can be passed as second constructor argument: `new Client( $baseUri, [CURLOPT_TIMEOUT => 10] )`.
+
+By default, connecting is limited to 10 seconds and a whole request to 60 seconds; a timeout throws `Client\RequestException` with code `28`.
+Raise `CURLOPT_TIMEOUT` for long-running requests or set it to `0` for no limit.
 
 ---
 

@@ -67,6 +67,22 @@ class AccessCheckTest extends TestCase
 			self::assertSame( 'Access denied', $this->asUser( $check, $user, $password ), $user );
 	}
 
+	public function testUserResponseTimeDoesNotRevealExistingUsers(): void
+	{
+		$check	= new User( $this->context, ['filePath' => $this->usersFile] );
+		$known	= $this->measureFailedLogin( $check, 'hashed' );
+		//  without hash check, these are faster by factor 1000 and more, so a wide tolerance is sufficient
+		foreach( ['unknown', 'plain', 'off'] as $user )
+			self::assertGreaterThan( $known / 4, $this->measureFailedLogin( $check, $user ), $user );
+	}
+
+	public function testUnknownUserIsDeniedWithPasswordOfOtherUser(): void
+	{
+		$check	= new User( $this->context, ['filePath' => $this->usersFile] );
+		self::assertSame( 'Access denied', $this->asUser( $check, 'unknown', 'secret pw' ) );
+		self::assertSame( 'Access denied', $this->asUser( $check, 'plain', 'secret pw' ) );
+	}
+
 	public function testUserDeniesIfFileIsMissing(): void
 	{
 		$check	= new User( $this->context, ['filePath' => '/does/not/exist.json'] );
@@ -88,6 +104,18 @@ class AccessCheckTest extends TestCase
 		$check	= new IP( $this->context, ['whitelist' => ['127.0.0.1']] );
 		$_SERVER['HTTP_X_FORWARDED_FOR']	= '127.0.0.1';
 		self::assertSame( 'Access denied', $check->perform( $this->requestFrom( '203.0.113.7' ) ) );
+	}
+
+	/** Returns the shortest time of several failed logins in nanoseconds, to be independent of system load. */
+	private function measureFailedLogin( User $check, string $user ): int
+	{
+		$shortest	= PHP_INT_MAX;
+		for( $i = 0; $i < 3; $i++ ){
+			$start	= hrtime( TRUE );
+			self::assertSame( 'Access denied', $this->asUser( $check, $user, 'wrong' ), $user );
+			$shortest	= min( $shortest, (int) ( hrtime( TRUE ) - $start ) );
+		}
+		return $shortest;
 	}
 
 	private function asUser( User $check, string $user, string $password ): string

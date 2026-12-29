@@ -31,6 +31,7 @@ namespace CeusMedia\REST\Server\Request;
 use CeusMedia\Common\Net\HTTP\Header\Field as HeaderField;
 use CeusMedia\Common\Net\HTTP\Request as HttpRequest;
 use CeusMedia\Common\Net\HTTP\Response as HttpResponse;
+use CeusMedia\REST\Server\Format\FormatInterface;
 use DateTimeImmutable;
 use DateTimeZone;
 
@@ -46,6 +47,26 @@ use DateTimeZone;
  */
 class ConditionalRequestEvaluator
 {
+	/**
+	 *	Appends the format to the response ETag, e.g. "v1" => "v1-json", since formats of the same URL
+	 *	are different representations and must not share an entity tag. Malformed tags are left as they are.
+	 *	@param	HttpResponse	$response
+	 *	@param	FormatInterface	$format
+	 *	@return	void
+	 */
+	public function addFormatToETag( HttpResponse $response, FormatInterface $format ): void
+	{
+		$etag	= $this->getResponseHeaderValue( $response, 'ETag' );
+		if( NULL === $etag || 1 !== preg_match( '~^(?:W/)?"[^"]*"$~D', $etag ) )
+			return;
+		$suffix	= ltrim( $format->getExtension(), '.' );
+		//  own formats may have no extension
+		if( '' === $suffix )
+			$suffix	= $format->getMimeTypes()[0] ?? '';
+		if( '' !== $suffix )
+			$response->setHeader( 'ETag', substr( $etag, 0, -1 ).'-'.$suffix.'"' );
+	}
+
 	/**
 	 *	Checks whether a successful GET or HEAD response matches the request validators.
 	 *	If-None-Match takes precedence over If-Modified-Since and uses weak comparison.
