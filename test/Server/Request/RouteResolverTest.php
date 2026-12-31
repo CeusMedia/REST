@@ -55,7 +55,7 @@ class RouteResolverTest extends TestCase
 
 		self::assertSame( ['GET', 'HEAD', 'POST', 'DELETE', 'OPTIONS'], $methods );
 		//  method of the router is restored
-		self::assertSame( '/other', $router->resolve( '/other' )?->getPattern() );
+		self::assertSame( '/other', $router->resolve( '/other' )->getPattern() );
 	}
 
 	public function testAllowedMethodsResolveOncePerMethodRegardlessOfRouteCount(): void

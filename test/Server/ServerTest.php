@@ -219,12 +219,10 @@ class ServerTest extends TestCase
 	public function testExplicitOptionsRouteTakesPrecedenceOverAutomaticResponse(): void
 	{
 		$setup	= static function( Server $server ): void {
-			$source	= new MemorySource();
 			$route	= new Route( '/errors/ok', 'OPTIONS' );
 			$route->setController( 'Controller_Errors' );
 			$route->setAction( 'created' );
-			$source->routes[]	= $route;
-			$server->addRouterRegistrySource( $source );
+			$server->getRouter()->addRoute( $route );
 		};
 		[$status, $body]	= $this->call( 'ok', setup: $setup, method: 'OPTIONS' );
 
@@ -525,9 +523,7 @@ class ServerTest extends TestCase
 			$route	= new Route( '/files/report.php', 'GET' );
 			$route->setController( 'Controller_Errors' );
 			$route->setAction( 'ok' );
-			$source	= new MemorySource();
-			$source->routes[]	= $route;
-			$server->addRouterRegistrySource( $source );
+			$server->getRouter()->addRoute( $route );
 		} );
 		self::assertSame( 200, $status );
 		self::assertSame( ['ok' => TRUE], json_decode( $body, TRUE ), 'not PHP, the dot belongs to the route' );
@@ -766,9 +762,7 @@ class ServerTest extends TestCase
 		foreach( $server->getResponse()->getHeaders() as $field ){
 			if( !$field instanceof HeaderField )
 				continue;
-			$name	= $field->getName();
-			$value	= $field->getValue();
-			$headers[strtolower( $name )]	= is_scalar( $value ) ? (string) $value : '';
+			$headers[strtolower( $field->getName() )]	= (string) $field->getValue();
 		}
 		return [$status, $body, $headers];
 	}

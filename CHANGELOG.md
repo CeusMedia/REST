@@ -1,9 +1,11 @@
 
 # Changelog of CeusMedia/REST
 
-## Unreleased (0.6.x)
+## 0.6.2 (2026-12-31)
 
 - System
+  - Require CeusMedia/Router 0.7.1 or later, since generating OpenAPI documents fails with 0.7.0.
+  - Routes of several sources are not combined anymore by CeusMedia/Router 0.7.1: they are loaded from the first source having data. **Action needed**, if you use `routesFile` together with `routesFolder` or call `addRouterRegistrySource()` several times: move all route files into one folder or add single routes by `$server->getRouter()->addRoute( $route )`.
   - Determine allowed methods for `404`, `405` and automatic `OPTIONS` responses with one route resolution per HTTP method instead of one per route, avoiding quadratic costs on large route tables.
   - Resolve format extensions in paths (e.g. `/users.json`) before answering `405`, if another route matches the full path by another method only (e.g. `DELETE /:name`).
   - Include methods available by format extension in the `Allow` header of `405` and automatic `OPTIONS` responses; `OPTIONS` on paths with format extension (e.g. `/users.json`) is answered automatically, too.

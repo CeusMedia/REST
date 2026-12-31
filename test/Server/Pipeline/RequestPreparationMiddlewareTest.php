@@ -36,7 +36,6 @@ class RequestPreparationMiddlewareTest extends TestCase
 		self::assertTrue( $nextCalled );
 		self::assertSame( '/users', $normalizedPath );
 		$resolvedRoute	= $router->resolve( '/users' );
-		self::assertNotNull( $resolvedRoute );
 		self::assertSame( '/users', $resolvedRoute->getPattern() );
 		self::assertSame( 'GET', $resolvedRoute->getMethod() );
 	}

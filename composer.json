@@ -34,6 +34,7 @@
     "phpunit/phpunit": "13.*"
   },
   "suggest": {
+    "ceus-media/cache": "For AccessCheck\\RedisRateLimitCache, to share rate limits between workers and hosts",
     "ext-redis": "For AccessCheck\\RedisFailureStore, to limit failed logins safely with concurrent requests"
   },
   "autoload": {

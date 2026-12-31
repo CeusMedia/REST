@@ -166,10 +166,7 @@ class ConditionalRequestEvaluator
 	{
 		if( !$response->hasHeader( $name ) )
 			return NULL;
-		$field	= $response->getHeader( $name, TRUE );
-		if( !$field instanceof HeaderField )
-			return NULL;
-		$value	= $field->getValue();
+		$value	= $response->getHeader( $name, TRUE )->getValue();
 		return is_string( $value ) ? $value : NULL;
 	}
 }

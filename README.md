@@ -1,7 +1,7 @@
 # CeusMedia/REST
 
 ![Branch](https://img.shields.io/badge/Branch-0.6.x-blue?style=flat-square)
-![Release](https://img.shields.io/badge/Release-0.6.1-blue?style=flat-square)
+![Release](https://img.shields.io/badge/Release-0.6.2-blue?style=flat-square)
 ![PHP version](https://img.shields.io/badge/PHP-%5E8.5-blue?style=flat-square&color=777BB4)
 ![PHPStan level](https://img.shields.io/badge/PHPStan_level-max+strict-darkgreen?style=flat-square)
 ![License](https://img.shields.io/badge/License-GPL--3.0+-lightgrey?style=flat-square)
@@ -127,11 +127,17 @@ $ curl https://api.example.org/users/1
 Routes are managed by [CeusMedia/Router](https://github.com/CeusMedia/Router). Add them as a source …
 
 ```php
+//  one file …
 $server->addRouterRegistrySource( new Router\Registry\Source\JsonFile( 'routes.json' ) );
+
+//  … or a folder of files
 $server->addRouterRegistrySource( new Router\Registry\Source\JsonFolder( 'routes/' ) );
 ```
 
-… or by option: `['routesFile' => 'routes.json']` / `['routesFolder' => 'routes/']`.
+… or by option: `['routesFile' => 'routes.json']` or `['routesFolder' => 'routes/']`.
+
+Several sources are not combined: routes are loaded from the first source having data, following ones are ignored.
+To split routes into several files, use a folder. To add single routes, use `$server->getRouter()->addRoute( $route )`.
 
 Each route maps a `pattern` and HTTP `method` to a `controller` class and `action` method.
 Path arguments like `:userId` are passed to the action as parameters.
@@ -359,7 +365,7 @@ Own formats implement `Server\Format\FormatInterface` and are enabled with their
 | `forceMimeType` | `NULL` | Always answer in this MIME type |
 | `defaultMimeType` | `application/json` | Format for `Accept: */*` and requests without `Accept` header |
 | `formats` | HTML, JSON, PHP | Enabled response formats |
-| `routesFile` / `routesFolder` | `NULL` | Load routes from JSON file / folder |
+| `routesFile` / `routesFolder` | `NULL` | Load routes from JSON file or folder. The folder is ignored, if the file exists |
 | `accessControl` | no origin | CORS headers, see below |
 | `responseHeaders` | `[]` | Headers for every response, e.g. `Server::SECURE_RESPONSE_HEADERS` |
 | `exposeErrors` | `FALSE` | Show messages of internal errors (5xx) and of installed packages – **development only** |
@@ -424,7 +430,7 @@ $server->addAccessCheck( new AccessCheck\RouteAccess( $authenticator, ['user'] )
 $server->handleRequest();
 ```
 
-For Redis-backed rate limits, use `AccessCheck\RedisRateLimitCache` (requires `ceus-media/cache` and the PHP Redis extension).
+For Redis-backed rate limits, use `AccessCheck\RedisRateLimitCache` (requires the PHP Redis extension and `composer require ceus-media/cache`).
 Its Lua-backed increment and TTL update are atomic across workers and hosts; other PSR-16 caches use a local file lock, shared by all processes of the same system user. If locking is not possible, requests are still counted and a warning is logged, but concurrent requests may exceed the limit.
 ```php
 $rateLimitCache = new AccessCheck\RedisRateLimitCache( 'localhost:6379', 'rest@0' );
